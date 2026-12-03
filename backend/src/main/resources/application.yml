@@ -1,28 +1,59 @@
 server:
-  port: 8080
+  port: ${SERVER_PORT:8080}
 
 spring:
   application:
     name: transport-erp-service
+  mvc:
+    problemdetails:
+      enabled: true
   datasource:
-    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/transport_erp}
-    username: ${SPRING_DATASOURCE_USERNAME:erp_admin}
-    password: ${SPRING_DATASOURCE_PASSWORD:secure_password_123}
+    url: ${DB_URL}
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
     driver-class-name: org.postgresql.Driver
   jpa:
     hibernate:
       ddl-auto: validate
+    open-in-view: false
     properties:
       hibernate:
         dialect: org.hibernate.dialect.PostgreSQLDialect
-        format_sql: true
-    show-sql: true
   flyway:
     enabled: true
-    baseline-on-migrate: true
+    locations: classpath:db/migration
+    baseline-on-migrate: false
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${OIDC_ISSUER}
+  jackson:
+    time-zone: ${TZ:Africa/Douala}
+
+transport:
+  erp:
+    env: ${APP_ENV:dev}
+    demo-mode: ${DEMO_MODE:false}
+    base-currency: ${BASE_CURRENCY:XAF}
+    default-locale: ${DEFAULT_LOCALE:fr-CM}
+    policy-revision: ${POLICY_REVISION:1}
+    payment-provider:
+      enabled: ${PAYMENT_PROVIDER_ENABLED:false}
+      config-ref: ${PAYMENT_PROVIDER_CONFIG_REF:}
+    edge-ca-ref: ${EDGE_CA_REF:}
+    signing-key-ref: ${SIGNING_KEY_REF:}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      show-details: when_authorized
 
 logging:
   level:
-    com.transport.erp: DEBUG
-    org.springframework.web: INFO
-    org.hibernate.SQL: DEBUG
+    com.operator.transport: INFO
+    org.springframework.security: INFO
