@@ -1,0 +1,88 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #F6F8FA;
+  --surface: #FFFFFF;
+  --surface-muted: #EDF2F6;
+  --text: #172B3A;
+  --text-muted: #465A69;
+  --border: #D6DFE7;
+  --primary: #17446B;
+  --primary-hover: #123653;
+  --focus: #245E9B;
+  --success: #176448;
+  --success-bg: #E9F5EF;
+  --warning: #7A4600;
+  --warning-bg: #FFF4DB;
+  --danger: #A12222;
+  --danger-bg: #FCECEC;
+  --info: #215C91;
+  --info-bg: #EAF2FA;
+  --radius: 8px;
+  --space: 4px;
+  font-family: Inter, system-ui, sans-serif;
+  color: var(--text);
+  background: var(--bg);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+
+body {
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: Inter, system-ui, sans-serif;
+  margin: 0;
+  padding: 0;
+}
+
+/* Strict flat enterprise design tokens - NO gradients, NO glowing effects, NO colored shadows */
+.erp-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: none !important;
+}
+
+.erp-button-primary {
+  background-color: var(--primary);
+  color: #FFFFFF;
+  border: 1px solid var(--primary);
+  border-radius: var(--radius);
+  min-height: 44px;
+  font-weight: 600;
+  box-shadow: none !important;
+  transition: background-color 0.1s ease;
+}
+
+.erp-button-primary:hover {
+  background-color: var(--primary-hover);
+}
+
+.erp-input {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  padding: 8px 12px;
+  box-shadow: none !important;
+}
+
+.erp-input:focus {
+  border-color: var(--primary);
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

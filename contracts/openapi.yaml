@@ -1,0 +1,76 @@
+openapi: 3.0.3
+info:
+  title: Transport ERP Enterprise API Specification (SRS-001)
+  version: 1.0.0
+  description: Authoritative API specification for Transport ERP covering all 45 modules, booking, dispatch, waybills, maintenance, and finance.
+servers:
+  - url: http://localhost:8080/api/v1
+paths:
+  /branches:
+    get:
+      summary: List all operational branches & terminals
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Branch'
+  /trips:
+    get:
+      summary: List scheduled trips
+      responses:
+        '200':
+          description: List of trips
+  /bookings:
+    post:
+      summary: Create a passenger seat reservation (POS / Portal)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookingRequest'
+      responses:
+        '201':
+          description: Booking confirmed successfully
+  /waybills:
+    post:
+      summary: Register cargo waybill & consignment
+      responses:
+        '201':
+          description: Waybill created
+components:
+  schemas:
+    Branch:
+      type: object
+      properties:
+        branchId:
+          type: string
+          format: uuid
+        code:
+          type: string
+        name:
+          type: string
+        type:
+          type: string
+        city:
+          type: string
+        status:
+          type: string
+    BookingRequest:
+      type: object
+      properties:
+        tripId:
+          type: string
+          format: uuid
+        passengerName:
+          type: string
+        passengerPhone:
+          type: string
+        seatNumber:
+          type: string
+        fareAmount:
+          type: number

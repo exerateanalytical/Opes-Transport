@@ -1,0 +1,28 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: transport-erp-service
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/transport_erp}
+    username: ${SPRING_DATASOURCE_USERNAME:erp_admin}
+    password: ${SPRING_DATASOURCE_PASSWORD:secure_password_123}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+        format_sql: true
+    show-sql: true
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+
+logging:
+  level:
+    com.transport.erp: DEBUG
+    org.springframework.web: INFO
+    org.hibernate.SQL: DEBUG
