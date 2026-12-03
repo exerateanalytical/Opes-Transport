@@ -6,6 +6,10 @@ import {
   SYNTHETIC_PARCELS,
   SYNTHETIC_EMPLOYEES,
   SYNTHETIC_SYSCOHADA_ACCOUNTS,
+  SYNTHETIC_VEHICLES,
+  SYNTHETIC_WORK_ORDERS,
+  SYNTHETIC_CORRIDORS,
+  SYNTHETIC_SUPPORT_CASES,
   AuditChainEntry,
 } from '../../data/domainSeedData';
 import {
@@ -18,19 +22,14 @@ import { LocaleCode, formatXaf, formatDoualaDateTime, t } from '../../i18n/trans
 import { exportSafeCsv, createIdempotencyKey } from '../../api/erpClient';
 import {
   StatusLabel,
+  FeedbackBanner,
   MetricCard,
   ConfirmActionDialog,
   SeatMapAndList,
   ReceiptPreview,
   CsvExportButton,
 } from '../ui/SharedPrimitives';
-import {
-  ArrowLeft,
-  ShieldAlert,
-  CheckCircle2,
-  LockKeyhole,
-  AlertTriangle,
-} from 'lucide-react';
+import { ArrowLeft, ShieldAlert, LockKeyhole, ChevronDown } from 'lucide-react';
 
 interface ModulePageRendererProps {
   moduleId: string;
@@ -80,7 +79,6 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
     ? canRoleReadPage(roleCode, activePage.pageId, activePage.readPermission)
     : false;
 
-  // Interactive form state & command feedback
   const [formValues, setFormValues] = useState<Record<string, string>>({});
   const [actionFeedback, setActionFeedback] = useState<{
     tone: 'success' | 'danger' | 'warning';
@@ -93,14 +91,12 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
     riskTier: string;
   } | null>(null);
 
-  // Domain-specific interactive states
   const [selectedSeat, setSelectedSeat] = useState('05B');
   const [ticketIssued, setTicketIssued] = useState<{ pnr: string; duplicate: boolean } | null>(null);
   const [blindCountInput, setBlindCountInput] = useState('');
   const [blindCountSubmitted, setBlindCountSubmitted] = useState(false);
   const expectedShiftCashXaf = 285000;
 
-  // SYSCOHADA Double-Entry interactive state (M32)
   const [journalDebit, setJournalDebit] = useState('75000');
   const [journalCredit, setJournalCredit] = useState('75000');
   const [journalAccount, setJournalAccount] = useState('571100');
@@ -113,7 +109,6 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
     });
     const idemKey = createIdempotencyKey(mod.id);
 
-    // Special fail-closed PSP check for Mobile Money / provider payment intents
     if (
       res.allowed &&
       (permCode.includes('initiate-provider-payment') || permCode.includes('disburse'))
@@ -212,225 +207,321 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
   };
 
   const renderDomainPanel = () => {
-    switch (mod.id) {
-      case 'M01':
-      case 'M44': {
-        const totalDist = SYNTHETIC_TRIPS.reduce((s, tr) => s + tr.distanceKm, 0);
-        const totalFuel = SYNTHETIC_TRIPS.reduce((s, tr) => s + tr.fuelLitersEst, 0);
-        const totalPax = SYNTHETIC_TRIPS.reduce((s, tr) => s + tr.occupiedSeats.length, 0);
-        const totalCap = SYNTHETIC_TRIPS.reduce((s, tr) => s + tr.totalSeats, 0);
-        const gCo2Pkm = Math.round((totalFuel * 2680) / (totalDist * Math.max(totalPax, 1)));
-        const loadPct = Math.round((totalPax / Math.max(totalCap, 1)) * 100);
-        return (
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <MetricCard
-                label="Fleet Load Factor"
-                value={`${loadPct}%`}
-                detail={`${totalPax} / ${totalCap} seats sold`}
-              />
-              <MetricCard
-                label="Carbon Intensity (Tank-to-Wheel)"
-                value={`${gCo2Pkm} gCO2e/pkm`}
-                detail="Benchmark 2.68 kgCO2e/L · Unverified operator factor"
-                tone="warning"
-              />
-              <MetricCard
-                label="Append-Only Audit Chain"
-                value={`${auditChain.length} Events`}
-                detail="SHA-256 checkpoint linked"
-                tone="info"
-              />
-            </div>
-            <div className="flex justify-end">
-              <CsvExportButton
-                label="Export Safe Executive CSV"
-                onExport={() =>
-                  exportSafeCsv(
-                    `transport-erp-${mod.id}.csv`,
-                    ['Trip', 'Origin', 'Dest', 'Seats Sold', 'Distance km', 'Fuel L'],
-                    SYNTHETIC_TRIPS.map((tr) => [
-                      tr.tripCode,
-                      tr.originCity,
-                      tr.destCity,
-                      tr.occupiedSeats.length,
-                      tr.distanceKm,
-                      tr.fuelLitersEst,
-                    ])
-                  )
-                }
-              />
-            </div>
+    // Group 1: Executive & Sustainability (M01, M44)
+    if (mod.id === 'M01' || mod.id === 'M44') {
+      const totalDist = SYNTHETIC_TRIPS.reduce((s, tr) => s + tr.distanceKm, 0);
+      const totalFuel = SYNTHETIC_TRIPS.reduce((s, tr) => s + tr.fuelLitersEst, 0);
+      const totalPax = SYNTHETIC_TRIPS.reduce((s, tr) => s + tr.occupiedSeats.length, 0);
+      const totalCap = SYNTHETIC_TRIPS.reduce((s, tr) => s + tr.totalSeats, 0);
+      const gCo2Pkm = Math.round((totalFuel * 2680) / (totalDist * Math.max(totalPax, 1)));
+      const loadPct = Math.round((totalPax / Math.max(totalCap, 1)) * 100);
+      return (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <MetricCard
+              label="Fleet Load Factor"
+              value={`${loadPct}%`}
+              detail={`${totalPax} / ${totalCap} seats sold across active departures`}
+            />
+            <MetricCard
+              label="Carbon Intensity (Tank-to-Wheel)"
+              value={`${gCo2Pkm} gCO2e/pkm`}
+              detail="Benchmark 2.68 kgCO2e/L (unverified operator factor)"
+              tone="warning"
+            />
+            <MetricCard
+              label="Append-Only Audit Chain"
+              value={`${auditChain.length} Events`}
+              detail="SHA-256 checkpoint linked"
+              tone="info"
+            />
           </div>
-        );
-      }
+          <div className="flex justify-end">
+            <CsvExportButton
+              label="Export Safe Executive CSV"
+              onExport={() =>
+                exportSafeCsv(
+                  `transport-erp-${mod.id}.csv`,
+                  ['Trip', 'Origin', 'Dest', 'Seats Sold', 'Distance km', 'Fuel L'],
+                  SYNTHETIC_TRIPS.map((tr) => [
+                    tr.tripCode,
+                    tr.originCity,
+                    tr.destCity,
+                    tr.occupiedSeats.length,
+                    tr.distanceKm,
+                    tr.fuelLitersEst,
+                  ])
+                )
+              }
+            />
+          </div>
+        </div>
+      );
+    }
 
-      case 'M02':
-        return (
-          <div className="overflow-x-auto border border-[#D6DFE7] rounded-[8px] bg-white">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-[#EDF2F6] text-[#465A69]">
-                <tr>
-                  <th className="p-3 font-semibold">Branch Code</th>
-                  <th className="p-3 font-semibold">Terminal Name</th>
-                  <th className="p-3 font-semibold">City</th>
-                  <th className="p-3 font-semibold">Type</th>
-                  <th className="p-3 font-semibold text-right">Counters</th>
-                  <th className="p-3 font-semibold">Status</th>
+    // Group 2: Branches & Terminals (M02)
+    if (mod.id === 'M02') {
+      return (
+        <div className="overflow-x-auto border border-[#D6DFE7] rounded-[8px] bg-white">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-[#EDF2F6] text-[#465A69]">
+              <tr>
+                <th className="p-3 font-semibold">Branch Code</th>
+                <th className="p-3 font-semibold">Terminal Name</th>
+                <th className="p-3 font-semibold">City</th>
+                <th className="p-3 font-semibold">Type</th>
+                <th className="p-3 font-semibold">Hours</th>
+                <th className="p-3 font-semibold text-right">Counters</th>
+                <th className="p-3 font-semibold">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#EDF2F6]">
+              {SYNTHETIC_BRANCHES.map((b) => (
+                <tr key={b.id} className="hover:bg-[#F6F8FA]">
+                  <td className="p-3 tabular-nums font-bold">{b.code}</td>
+                  <td className="p-3 font-medium">{b.name}</td>
+                  <td className="p-3">{b.city}</td>
+                  <td className="p-3">{b.type}</td>
+                  <td className="p-3 tabular-nums">{b.hours}</td>
+                  <td className="p-3 text-right tabular-nums">{b.activeCounters}</td>
+                  <td className="p-3"><StatusLabel tone="success" label={b.status} /></td>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-[#EDF2F6]">
-                {SYNTHETIC_BRANCHES.map((b) => (
-                  <tr key={b.id} className="hover:bg-[#F6F8FA]">
-                    <td className="p-3 tabular-nums font-bold">{b.code}</td>
-                    <td className="p-3 font-medium">{b.name}</td>
-                    <td className="p-3">{b.city}</td>
-                    <td className="p-3">{b.type}</td>
-                    <td className="p-3 text-right tabular-nums">{b.activeCounters}</td>
-                    <td className="p-3"><StatusLabel tone="success" label={b.status} /></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        );
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+    }
 
-      case 'M06':
-      case 'M07':
-      case 'M08': {
-        const trip = SYNTHETIC_TRIPS[0];
-        return (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            <div className="lg:col-span-7 erp-panel p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold text-[#172B3A]">
-                  {trip.originCity} → {trip.destCity} ({trip.tripCode})
-                </h3>
-                <span className="tabular-nums text-xs font-bold text-[#17446B]">
-                  {formatXaf(trip.fareXaf, locale)}
-                </span>
+    // Group 3: Corridors, Pricing, Contracts, Passes & Loyalty (M03, M09-M15)
+    if (['M03', 'M09', 'M10', 'M11', 'M12', 'M13', 'M14', 'M15'].includes(mod.id)) {
+      return (
+        <div className="overflow-x-auto border border-[#D6DFE7] rounded-[8px] bg-white">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-[#EDF2F6] text-[#465A69]">
+              <tr>
+                <th className="p-3 font-semibold">Corridor</th>
+                <th className="p-3 font-semibold">Origin</th>
+                <th className="p-3 font-semibold">Destination</th>
+                <th className="p-3 font-semibold text-right">Distance</th>
+                <th className="p-3 font-semibold text-right">Standard Fare</th>
+                <th className="p-3 font-semibold text-right">VIP Fare</th>
+                <th className="p-3 font-semibold text-right">Daily Trips</th>
+                <th className="p-3 font-semibold">Publication</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#EDF2F6]">
+              {SYNTHETIC_CORRIDORS.map((c) => (
+                <tr key={c.corridorCode} className="hover:bg-[#F6F8FA]">
+                  <td className="p-3 tabular-nums font-bold">{c.corridorCode}</td>
+                  <td className="p-3">{c.origin}</td>
+                  <td className="p-3">{c.destination}</td>
+                  <td className="p-3 text-right tabular-nums">{c.distanceKm} km</td>
+                  <td className="p-3 text-right tabular-nums">{formatXaf(c.standardFareXaf, locale)}</td>
+                  <td className="p-3 text-right tabular-nums font-semibold">{formatXaf(c.vipFareXaf, locale)}</td>
+                  <td className="p-3 text-right tabular-nums">{c.dailyDepartures}</td>
+                  <td className="p-3"><StatusLabel tone="success" label={c.status} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+    }
+
+    // Group 4: Seats, Reservations & Counter Ticketing (M06-M08)
+    if (['M06', 'M07', 'M08'].includes(mod.id)) {
+      const trip = SYNTHETIC_TRIPS[0];
+      return (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div className="lg:col-span-7 erp-panel p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-[#172B3A]">
+                {trip.originCity} → {trip.destCity} ({trip.tripCode})
+              </h3>
+              <span className="tabular-nums text-xs font-bold text-[#17446B]">
+                {formatXaf(trip.fareXaf, locale)}
+              </span>
+            </div>
+            <SeatMapAndList
+              totalSeats={trip.totalSeats}
+              occupiedSeats={trip.occupiedSeats}
+              heldSeats={trip.heldSeats}
+              blockedSeats={trip.blockedSeats}
+              selectedSeat={selectedSeat}
+              onSelectSeat={setSelectedSeat}
+            />
+          </div>
+          <div className="lg:col-span-5">
+            {ticketIssued ? (
+              <ReceiptPreview
+                pnr={ticketIssued.pnr}
+                passengerName={formValues.passenger_name || 'Passenger Demo'}
+                routeLabel={`${trip.originCity} -> ${trip.destCity}`}
+                seat={selectedSeat}
+                amountXaf={trip.fareXaf}
+                branchName={branchId}
+                isDuplicate={ticketIssued.duplicate}
+                locale={locale}
+                onPrint={() => window.print()}
+              />
+            ) : (
+              <div className="erp-panel p-4 text-xs text-[#465A69] space-y-2">
+                <div className="font-semibold text-[#172B3A]">PostgreSQL GIST Seat Exclusion Rule</div>
+                <p>
+                  Selected seat <span className="tabular-nums font-bold">{selectedSeat}</span> enforces server-side{' '}
+                  <span className="tabular-nums">int4range</span> non-overlap reservation before receipt issuance.
+                </p>
               </div>
-              <SeatMapAndList
-                totalSeats={trip.totalSeats}
-                occupiedSeats={trip.occupiedSeats}
-                heldSeats={trip.heldSeats}
-                blockedSeats={trip.blockedSeats}
-                selectedSeat={selectedSeat}
-                onSelectSeat={setSelectedSeat}
-              />
-            </div>
-            <div className="lg:col-span-5">
-              {ticketIssued ? (
-                <ReceiptPreview
-                  pnr={ticketIssued.pnr}
-                  passengerName={formValues.passenger_name || 'Passenger Demo'}
-                  routeLabel={`${trip.originCity} -> ${trip.destCity}`}
-                  seat={selectedSeat}
-                  amountXaf={trip.fareXaf}
-                  branchName={branchId}
-                  isDuplicate={ticketIssued.duplicate}
-                  locale={locale}
-                  onPrint={() => window.print()}
-                />
-              ) : (
-                <div className="erp-panel p-4 text-xs text-[#465A69] space-y-2">
-                  <div className="font-semibold text-[#172B3A]">PostgreSQL GIST Seat Exclusion Rule</div>
-                  <p>
-                    Selected seat <span className="tabular-nums font-bold">{selectedSeat}</span> requires server-side
-                    <span className="tabular-nums"> int4range</span> non-overlap reservation before receipt issuance.
-                  </p>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    // Group 5: Parcels & Cargo Logistics (M16-M20)
+    if (['M16', 'M17', 'M18', 'M19', 'M20'].includes(mod.id)) {
+      return (
+        <div className="overflow-x-auto border border-[#D6DFE7] rounded-[8px] bg-white">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-[#EDF2F6] text-[#465A69]">
+              <tr>
+                <th className="p-3 font-semibold">Waybill</th>
+                <th className="p-3 font-semibold">Sender / Phone</th>
+                <th className="p-3 font-semibold">Recipient / Phone</th>
+                <th className="p-3 font-semibold">Destination</th>
+                <th className="p-3 font-semibold text-right">Weight</th>
+                <th className="p-3 font-semibold text-right">Fee (XAF)</th>
+                <th className="p-3 font-semibold">Custody Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#EDF2F6]">
+              {SYNTHETIC_PARCELS.map((p) => (
+                <tr key={p.waybill}>
+                  <td className="p-3 tabular-nums font-bold">{p.waybill}</td>
+                  <td className="p-3">
+                    {p.senderName} · <span className="tabular-nums">{maskPhoneForRole(p.senderPhone, roleCode)}</span>
+                  </td>
+                  <td className="p-3">
+                    {p.recipientName} · <span className="tabular-nums">{maskPhoneForRole(p.recipientPhone, roleCode)}</span>
+                  </td>
+                  <td className="p-3">{p.destCity}</td>
+                  <td className="p-3 text-right tabular-nums">{p.weightKg} kg</td>
+                  <td className="p-3 text-right tabular-nums font-semibold">{formatXaf(p.feeXaf, locale)}</td>
+                  <td className="p-3"><StatusLabel tone="info" label={p.status} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+    }
+
+    // Group 6: Fleet, Schedules, Dispatch, Maintenance, Fuel & Safety (M04, M05, M21-M28)
+    if (['M04', 'M05', 'M21', 'M22', 'M23', 'M24', 'M25', 'M26', 'M27', 'M28'].includes(mod.id)) {
+      return (
+        <div className="space-y-4">
+          <div className="overflow-x-auto border border-[#D6DFE7] rounded-[8px] bg-white">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[#EDF2F6] text-[#465A69]">
+                <tr>
+                  <th className="p-3 font-semibold">Plate</th>
+                  <th className="p-3 font-semibold">Coach Model</th>
+                  <th className="p-3 font-semibold">Home Branch</th>
+                  <th className="p-3 font-semibold text-right">Odometer</th>
+                  <th className="p-3 font-semibold text-right">Next Service</th>
+                  <th className="p-3 font-semibold">Safety Release</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EDF2F6]">
+                {SYNTHETIC_VEHICLES.map((v) => (
+                  <tr key={v.plate} className="hover:bg-[#F6F8FA]">
+                    <td className="p-3 tabular-nums font-bold">{v.plate}</td>
+                    <td className="p-3">{v.model}</td>
+                    <td className="p-3 tabular-nums">{v.homeBranchId}</td>
+                    <td className="p-3 text-right tabular-nums">{v.odometerKm.toLocaleString()} km</td>
+                    <td className="p-3 text-right tabular-nums">{v.nextServiceKm.toLocaleString()} km</td>
+                    <td className="p-3">
+                      <StatusLabel
+                        tone={v.safetyStatus === 'CLEARED' ? 'success' : v.safetyStatus === 'WORKSHOP_HOLD' ? 'danger' : 'warning'}
+                        label={v.safetyStatus}
+                      />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="erp-panel p-4 space-y-2 text-xs">
+            <div className="font-bold text-[#172B3A]">Active Maintenance & Safety Work Orders (SoD Separated)</div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {SYNTHETIC_WORK_ORDERS.map((wo) => (
+                <div key={wo.id} className="erp-panel-muted p-3 space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="tabular-nums font-bold text-[#172B3A]">{wo.id} · {wo.vehiclePlate}</span>
+                    <StatusLabel tone={wo.status === 'RELEASED' ? 'success' : 'warning'} label={wo.status} />
+                  </div>
+                  <div className="text-[#465A69]">{wo.summary}</div>
+                  <div className="flex justify-between pt-1">
+                    <span>Mechanic: {wo.assignedMechanic}</span>
+                    <span className="tabular-nums font-semibold">{formatXaf(wo.partsCostXaf, locale)}</span>
+                  </div>
                 </div>
-              )}
+              ))}
             </div>
           </div>
-        );
-      }
+        </div>
+      );
+    }
 
-      case 'M16':
-      case 'M17':
-      case 'M18':
-      case 'M19':
-      case 'M20':
-        return (
-          <div className="overflow-x-auto border border-[#D6DFE7] rounded-[8px] bg-white">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-[#EDF2F6] text-[#465A69]">
-                <tr>
-                  <th className="p-3 font-semibold">Waybill</th>
-                  <th className="p-3 font-semibold">Sender / Phone</th>
-                  <th className="p-3 font-semibold">Recipient / Phone</th>
-                  <th className="p-3 font-semibold">Destination</th>
-                  <th className="p-3 font-semibold text-right">Weight</th>
-                  <th className="p-3 font-semibold text-right">Fee (XAF)</th>
-                  <th className="p-3 font-semibold">Custody Status</th>
+    // Group 7: HR, Payroll & Certifications (M29-M31)
+    if (['M29', 'M30', 'M31'].includes(mod.id)) {
+      return (
+        <div className="overflow-x-auto border border-[#D6DFE7] rounded-[8px] bg-white">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-[#EDF2F6] text-[#465A69]">
+              <tr>
+                <th className="p-3 font-semibold">Employee ID</th>
+                <th className="p-3 font-semibold">Full Name</th>
+                <th className="p-3 font-semibold">Position</th>
+                <th className="p-3 font-semibold">Branch</th>
+                <th className="p-3 font-semibold">License Expiry</th>
+                <th className="p-3 font-semibold text-right">Base Salary</th>
+                <th className="p-3 font-semibold">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#EDF2F6]">
+              {SYNTHETIC_EMPLOYEES.map((emp) => (
+                <tr key={emp.code}>
+                  <td className="p-3 tabular-nums font-bold">{emp.code}</td>
+                  <td className="p-3 font-medium">{emp.fullName}</td>
+                  <td className="p-3">{emp.roleTitle}</td>
+                  <td className="p-3 tabular-nums">{emp.branchId}</td>
+                  <td className="p-3 tabular-nums">{emp.licenseExpiry}</td>
+                  <td className="p-3 text-right tabular-nums font-semibold">
+                    {canSeeRestrictedSalary(roleCode) ? (
+                      formatXaf(emp.baseSalaryXaf, locale)
+                    ) : (
+                      <span className="text-[#7A4600]">{t(locale, 'redactedField')}</span>
+                    )}
+                  </td>
+                  <td className="p-3">
+                    <StatusLabel tone={emp.status === 'ACTIVE' ? 'success' : 'warning'} label={emp.status} />
+                  </td>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-[#EDF2F6]">
-                {SYNTHETIC_PARCELS.map((p) => (
-                  <tr key={p.waybill}>
-                    <td className="p-3 tabular-nums font-bold">{p.waybill}</td>
-                    <td className="p-3">
-                      {p.senderName} · <span className="tabular-nums">{maskPhoneForRole(p.senderPhone, roleCode)}</span>
-                    </td>
-                    <td className="p-3">
-                      {p.recipientName} · <span className="tabular-nums">{maskPhoneForRole(p.recipientPhone, roleCode)}</span>
-                    </td>
-                    <td className="p-3">{p.destCity}</td>
-                    <td className="p-3 text-right tabular-nums">{p.weightKg} kg</td>
-                    <td className="p-3 text-right tabular-nums font-semibold">{formatXaf(p.feeXaf, locale)}</td>
-                    <td className="p-3"><StatusLabel tone="info" label={p.status} /></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        );
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+    }
 
-      case 'M29':
-      case 'M30':
-      case 'M31':
-        return (
-          <div className="overflow-x-auto border border-[#D6DFE7] rounded-[8px] bg-white">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-[#EDF2F6] text-[#465A69]">
-                <tr>
-                  <th className="p-3 font-semibold">Employee ID</th>
-                  <th className="p-3 font-semibold">Full Name</th>
-                  <th className="p-3 font-semibold">Position</th>
-                  <th className="p-3 font-semibold">Branch</th>
-                  <th className="p-3 font-semibold">License Expiry</th>
-                  <th className="p-3 font-semibold text-right">Base Salary</th>
-                  <th className="p-3 font-semibold">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#EDF2F6]">
-                {SYNTHETIC_EMPLOYEES.map((emp) => (
-                  <tr key={emp.code}>
-                    <td className="p-3 tabular-nums font-bold">{emp.code}</td>
-                    <td className="p-3 font-medium">{emp.fullName}</td>
-                    <td className="p-3">{emp.roleTitle}</td>
-                    <td className="p-3 tabular-nums">{emp.branchId}</td>
-                    <td className="p-3 tabular-nums">{emp.licenseExpiry}</td>
-                    <td className="p-3 text-right tabular-nums font-semibold">
-                      {canSeeRestrictedSalary(roleCode) ? (
-                        formatXaf(emp.baseSalaryXaf, locale)
-                      ) : (
-                        <span className="text-[#7A4600]">{t(locale, 'redactedField')}</span>
-                      )}
-                    </td>
-                    <td className="p-3">
-                      <StatusLabel tone={emp.status === 'ACTIVE' ? 'success' : 'warning'} label={emp.status} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        );
-
-      case 'M32':
-        return (
-          <div className="space-y-4">
+    // Group 8: Accounting SYSCOHADA & Finance (M32, M34-M39)
+    if (mod.id === 'M32' || ['M34', 'M35', 'M36', 'M37', 'M38', 'M39'].includes(mod.id)) {
+      return (
+        <div className="space-y-4">
+          {mod.id === 'M32' && (
             <form onSubmit={handleSyscohadaSubmit} className="erp-panel p-4 space-y-3">
               <h3 className="text-sm font-bold text-[#172B3A]">
                 SYSCOHADA Balanced Double-Entry Validation (Cameroon XAF)
@@ -478,151 +569,167 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
                 </button>
               </div>
             </form>
+          )}
 
-            <div className="overflow-x-auto border border-[#D6DFE7] rounded-[8px] bg-white">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-[#EDF2F6] text-[#465A69]">
-                  <tr>
-                    <th className="p-3 font-semibold">OHADA Code</th>
-                    <th className="p-3 font-semibold">Account Title</th>
-                    <th className="p-3 font-semibold">Class</th>
-                    <th className="p-3 font-semibold text-right">Debit (XAF)</th>
-                    <th className="p-3 font-semibold text-right">Credit (XAF)</th>
-                    <th className="p-3 font-semibold">Activation Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#EDF2F6]">
-                  {SYNTHETIC_SYSCOHADA_ACCOUNTS.map((a) => (
-                    <tr key={a.code}>
-                      <td className="p-3 tabular-nums font-bold">{a.code}</td>
-                      <td className="p-3 font-medium">{a.name}</td>
-                      <td className="p-3">{a.accountClass}</td>
-                      <td className="p-3 text-right tabular-nums">{formatXaf(a.debitTotalXaf, locale)}</td>
-                      <td className="p-3 text-right tabular-nums">{formatXaf(a.creditTotalXaf, locale)}</td>
-                      <td className="p-3">
-                        <StatusLabel tone={a.status === 'ACTIVE' ? 'success' : 'warning'} label={a.status} />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        );
-
-      case 'M33':
-        return (
-          <div className="erp-panel p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-[#172B3A]">
-                Blind Cash Drawer Reconciliation (Expected amount hidden until count submitted)
-              </h3>
-              <StatusLabel tone={blindCountSubmitted ? 'info' : 'warning'} label={blindCountSubmitted ? 'Submitted for Branch Manager Review' : 'Blind Count Active'} />
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-              <div>
-                <label htmlFor="blind-cash-input" className="block font-semibold mb-1">
-                  Counted Physical Cash in Drawer (XAF) *
-                </label>
-                <input
-                  id="blind-cash-input"
-                  type="number"
-                  value={blindCountInput}
-                  onChange={(e) => setBlindCountInput(e.target.value)}
-                  placeholder="Enter exact physical XAF count..."
-                  className="erp-input w-full tabular-nums"
-                />
-              </div>
-              <div className="erp-panel-muted p-3 flex flex-col justify-center">
-                <div className="text-[#465A69]">System Expected Total</div>
-                <div className="text-base font-bold tabular-nums mt-0.5">
-                  {blindCountSubmitted ? formatXaf(expectedShiftCashXaf, locale) : 'HIDDEN UNTIL BLIND COUNT SUBMIT'}
-                </div>
-                {blindCountSubmitted && (
-                  <div className="text-xs font-semibold text-[#7A4600] mt-1">
-                    Variance: {formatXaf(Number(blindCountInput || 0) - expectedShiftCashXaf, locale)} (Requires independent approver)
-                  </div>
-                )}
-              </div>
-            </div>
-            <button
-              type="button"
-              disabled={!blindCountInput}
-              onClick={() => {
-                setBlindCountSubmitted(true);
-                executeCommand('cash.m33-p03.submit-count', 'Submit Blind Shift Cash Count');
-              }}
-              className="erp-btn-primary"
-            >
-              Submit Blind Cash Count
-            </button>
-          </div>
-        );
-
-      case 'M43':
-      case 'M45':
-        return (
           <div className="overflow-x-auto border border-[#D6DFE7] rounded-[8px] bg-white">
             <table className="w-full text-left text-xs">
               <thead className="bg-[#EDF2F6] text-[#465A69]">
                 <tr>
-                  <th className="p-3 font-semibold">Seq</th>
-                  <th className="p-3 font-semibold">Actor</th>
-                  <th className="p-3 font-semibold">Role</th>
-                  <th className="p-3 font-semibold">Command</th>
-                  <th className="p-3 font-semibold">Decision</th>
-                  <th className="p-3 font-semibold">Reason</th>
-                  <th className="p-3 font-semibold">SHA-256 Digest</th>
-                  <th className="p-3 font-semibold">Timestamp (Douala)</th>
+                  <th className="p-3 font-semibold">OHADA Code</th>
+                  <th className="p-3 font-semibold">Account Title</th>
+                  <th className="p-3 font-semibold">Class</th>
+                  <th className="p-3 font-semibold text-right">Debit (XAF)</th>
+                  <th className="p-3 font-semibold text-right">Credit (XAF)</th>
+                  <th className="p-3 font-semibold">Activation Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EDF2F6]">
-                {auditChain.map((ev) => (
-                  <tr key={ev.eventKey}>
-                    <td className="p-3 tabular-nums">{ev.seq}</td>
-                    <td className="p-3 font-medium">{ev.actor}</td>
-                    <td className="p-3">{ev.role}</td>
-                    <td className="p-3 tabular-nums">{ev.command}</td>
+                {SYNTHETIC_SYSCOHADA_ACCOUNTS.map((a) => (
+                  <tr key={a.code}>
+                    <td className="p-3 tabular-nums font-bold">{a.code}</td>
+                    <td className="p-3 font-medium">{a.name}</td>
+                    <td className="p-3">{a.accountClass}</td>
+                    <td className="p-3 text-right tabular-nums">{formatXaf(a.debitTotalXaf, locale)}</td>
+                    <td className="p-3 text-right tabular-nums">{formatXaf(a.creditTotalXaf, locale)}</td>
                     <td className="p-3">
-                      <StatusLabel tone={ev.decision === 'ALLOW' ? 'success' : 'danger'} label={ev.decision} />
+                      <StatusLabel tone={a.status === 'ACTIVE' ? 'success' : 'warning'} label={a.status} />
                     </td>
-                    <td className="p-3">{ev.reason}</td>
-                    <td className="p-3 tabular-nums text-[#465A69]">{ev.digest.slice(0, 12)}…</td>
-                    <td className="p-3 tabular-nums">{formatDoualaDateTime(ev.timestampIso, locale)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-        );
+        </div>
+      );
+    }
 
-      default:
-        return (
-          <div className="erp-panel p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-bold text-[#172B3A]">
-                Authoritative Module Entities ({mod.entityCount}) & Workflows ({mod.workflows.length})
-              </h3>
-              <span className="text-xs text-[#465A69]">Bounded Schema Tables from SRS-001</span>
+    // Group 9: Agency Cash Drawer (M33)
+    if (mod.id === 'M33') {
+      return (
+        <div className="erp-panel p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-[#172B3A]">
+              Blind Cash Drawer Reconciliation (Expected amount hidden until count submitted)
+            </h3>
+            <StatusLabel
+              tone={blindCountSubmitted ? 'info' : 'warning'}
+              label={blindCountSubmitted ? 'Submitted for Branch Manager Review' : 'Blind Count Active'}
+            />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+            <div>
+              <label htmlFor="blind-cash-input" className="block font-semibold mb-1">
+                Counted Physical Cash in Drawer (XAF) *
+              </label>
+              <input
+                id="blind-cash-input"
+                type="number"
+                value={blindCountInput}
+                onChange={(e) => setBlindCountInput(e.target.value)}
+                placeholder="Enter exact physical XAF count..."
+                className="erp-input w-full tabular-nums"
+              />
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-              {mod.entities.slice(0, 6).map((ent) => (
-                <div key={`${ent.schema}.${ent.table}`} className="erp-panel-muted p-3 space-y-1">
-                  <div className="font-bold tabular-nums text-[#172B3A]">
-                    {ent.schema}.{ent.table}
-                  </div>
-                  <div className="text-[#465A69]">{ent.columns.join(' · ')}</div>
+            <div className="erp-panel-muted p-3 flex flex-col justify-center">
+              <div className="text-[#465A69]">System Expected Total</div>
+              <div className="text-base font-bold tabular-nums mt-0.5">
+                {blindCountSubmitted ? formatXaf(expectedShiftCashXaf, locale) : 'HIDDEN UNTIL BLIND COUNT SUBMIT'}
+              </div>
+              {blindCountSubmitted && (
+                <div className="text-xs font-semibold text-[#7A4600] mt-1">
+                  Variance: {formatXaf(Number(blindCountInput || 0) - expectedShiftCashXaf, locale)} (Requires independent approver)
                 </div>
-              ))}
+              )}
             </div>
           </div>
-        );
+          <button
+            type="button"
+            disabled={!blindCountInput}
+            onClick={() => {
+              setBlindCountSubmitted(true);
+              executeCommand('cash.m33-p03.submit-count', 'Submit Blind Shift Cash Count');
+            }}
+            className="erp-btn-primary"
+          >
+            Submit Blind Cash Count
+          </button>
+        </div>
+      );
     }
+
+    // Group 10: CRM & Customer Support (M40-M42)
+    if (['M40', 'M41', 'M42'].includes(mod.id)) {
+      return (
+        <div className="overflow-x-auto border border-[#D6DFE7] rounded-[8px] bg-white">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-[#EDF2F6] text-[#465A69]">
+              <tr>
+                <th className="p-3 font-semibold">Case ID</th>
+                <th className="p-3 font-semibold">Branch</th>
+                <th className="p-3 font-semibold">Customer Contact</th>
+                <th className="p-3 font-semibold">Category</th>
+                <th className="p-3 font-semibold">Reference</th>
+                <th className="p-3 font-semibold text-right">SLA Remaining</th>
+                <th className="p-3 font-semibold">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#EDF2F6]">
+              {SYNTHETIC_SUPPORT_CASES.map((cs) => (
+                <tr key={cs.caseId}>
+                  <td className="p-3 tabular-nums font-bold">{cs.caseId}</td>
+                  <td className="p-3 tabular-nums">{cs.branchId}</td>
+                  <td className="p-3 tabular-nums">{cs.customerMask}</td>
+                  <td className="p-3">{cs.category}</td>
+                  <td className="p-3 tabular-nums">{cs.subjectRef}</td>
+                  <td className="p-3 text-right tabular-nums">{cs.slaHoursRemaining} h</td>
+                  <td className="p-3"><StatusLabel tone="warning" label={cs.status} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+    }
+
+    // Group 11: Audit, Governance & Privacy (M43, M45)
+    return (
+      <div className="overflow-x-auto border border-[#D6DFE7] rounded-[8px] bg-white">
+        <table className="w-full text-left text-xs">
+          <thead className="bg-[#EDF2F6] text-[#465A69]">
+            <tr>
+              <th className="p-3 font-semibold">Seq</th>
+              <th className="p-3 font-semibold">Actor</th>
+              <th className="p-3 font-semibold">Role</th>
+              <th className="p-3 font-semibold">Command</th>
+              <th className="p-3 font-semibold">Decision</th>
+              <th className="p-3 font-semibold">Reason</th>
+              <th className="p-3 font-semibold">SHA-256 Digest</th>
+              <th className="p-3 font-semibold">Timestamp (Douala)</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#EDF2F6]">
+            {auditChain.map((ev) => (
+              <tr key={ev.eventKey}>
+                <td className="p-3 tabular-nums">{ev.seq}</td>
+                <td className="p-3 font-medium">{ev.actor}</td>
+                <td className="p-3">{ev.role}</td>
+                <td className="p-3 tabular-nums">{ev.command}</td>
+                <td className="p-3">
+                  <StatusLabel tone={ev.decision === 'ALLOW' ? 'success' : 'danger'} label={ev.decision} />
+                </td>
+                <td className="p-3">{ev.reason}</td>
+                <td className="p-3 tabular-nums text-[#465A69]">{ev.digest.slice(0, 12)}…</td>
+                <td className="p-3 tabular-nums">{formatDoualaDateTime(ev.timestampIso, locale)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
   };
 
   return (
     <div className="space-y-6">
-      {/* Breadcrumb & Module Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <button type="button" onClick={onBack} className="erp-btn-secondary inline-flex items-center gap-2">
           <ArrowLeft className="w-4 h-4" aria-hidden="true" />
@@ -641,19 +748,17 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
         </div>
       </div>
 
-      {/* Module Summary Card */}
       <section className="erp-panel p-5 space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h1 className="text-[24px] leading-tight font-bold text-[#172B3A]">
             {mod.id}: {mod.name}
           </h1>
-          <span className="text-xs text-[#465A69]">
-            {modulePages.length} Pages · {mod.entityCount} DB Entities · {mod.reports.length} Reports
+          <span className="text-xs text-[#465A69] tabular-nums">
+            {modulePages.length} Pages · {mod.entityCount} Entities · {mod.reports.length} Reports
           </span>
         </div>
         <p className="text-xs text-[#465A69]">{mod.scope}</p>
 
-        {/* Page Tabs inside Module */}
         <div className="flex flex-wrap gap-1.5 pt-3 border-t border-[#EDF2F6]" role="tablist" aria-label="Module pages">
           {modulePages.map((pg) => {
             const active = pg.pageId === activePage?.pageId;
@@ -682,7 +787,6 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
         </div>
       </section>
 
-      {/* Active Page Content */}
       {activePage && !hasPageRead ? (
         <section role="alert" className="erp-panel p-6 border-[#E8B8B8] bg-[#FCECEC] text-[#A12222] space-y-2">
           <div className="flex items-center gap-2 font-bold text-base">
@@ -699,31 +803,14 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
         activePage && (
           <div className="space-y-6">
             {actionFeedback && (
-              <div
-                role="status"
-                className={`erp-panel p-3.5 text-xs flex items-center justify-between gap-3 ${
-                  actionFeedback.tone === 'success'
-                    ? 'bg-[#E9F5EF] border-[#B7DFCC] text-[#176448]'
-                    : actionFeedback.tone === 'warning'
-                    ? 'bg-[#FFF4DB] border-[#E8CF96] text-[#7A4600]'
-                    : 'bg-[#FCECEC] border-[#E8B8B8] text-[#A12222]'
-                }`}
-              >
-                <div className="flex items-center gap-2 font-semibold">
-                  {actionFeedback.tone === 'success' ? (
-                    <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  ) : (
-                    <AlertTriangle className="w-4 h-4 shrink-0" />
-                  )}
-                  <span>{actionFeedback.text}</span>
-                </div>
-                <button type="button" onClick={() => setActionFeedback(null)} className="underline font-semibold shrink-0">
-                  Dismiss
-                </button>
-              </div>
+              <FeedbackBanner
+                tone={actionFeedback.tone}
+                text={actionFeedback.text}
+                dismissLabel={t(locale, 'dismiss')}
+                onDismiss={() => setActionFeedback(null)}
+              />
             )}
 
-            {/* Page Spec Header + Pattern + Actions */}
             <section className="erp-panel p-5 space-y-4">
               <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#EDF2F6] pb-3">
                 <div className="space-y-1">
@@ -737,10 +824,9 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
                 </div>
               </div>
 
-              {/* Action Buttons evaluated live by RBAC Engine */}
               <div className="space-y-2">
                 <div className="text-xs font-bold text-[#172B3A]">
-                  Permitted & Guarded Page Commands ({activePage.actions.length})
+                  {t(locale, 'pageCommandsTitle')} ({activePage.actions.length})
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {activePage.actions.map((act, idx) => {
@@ -771,11 +857,10 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
                 </div>
               </div>
 
-              {/* Authoritative Parent Field Inventory (all fields labeled above control) */}
               {activePage.fields.length > 0 && (
                 <div className="pt-3 border-t border-[#EDF2F6] space-y-3">
                   <div className="text-xs font-bold text-[#172B3A]">
-                    Page Field Schema ({activePage.fields.length} Authoritative Fields)
+                    {t(locale, 'fieldSchemaTitle')} ({activePage.fields.length})
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 max-w-5xl">
                     {activePage.fields.map((fld) => (
@@ -807,14 +892,12 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
               )}
             </section>
 
-            {/* Module-Specific Interactive Domain Workspace */}
             {renderDomainPanel()}
 
-            {/* Module Official Reports & Workflows Reference */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <div className="erp-panel p-4 space-y-2">
                 <h3 className="text-xs font-bold text-[#172B3A]">
-                  Official Module Reports ({mod.reports.length})
+                  {t(locale, 'officialReportsTitle')} ({mod.reports.length})
                 </h3>
                 <ul className="text-xs text-[#465A69] space-y-1 list-disc pl-4">
                   {mod.reports.map((rep) => (
@@ -824,7 +907,7 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
               </div>
               <div className="erp-panel p-4 space-y-2">
                 <h3 className="text-xs font-bold text-[#172B3A]">
-                  Authoritative State Workflows ({mod.workflows.length})
+                  {t(locale, 'stateWorkflowsTitle')} ({mod.workflows.length})
                 </h3>
                 <div className="space-y-2">
                   {mod.workflows.map((wf) => (
@@ -836,6 +919,25 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
                 </div>
               </div>
             </div>
+
+            <details className="erp-panel p-4 text-xs">
+              <summary className="font-bold text-[#172B3A] cursor-pointer flex items-center justify-between">
+                <span>
+                  {t(locale, 'technicalEntitiesToggle')} ({mod.entities.length})
+                </span>
+                <ChevronDown className="w-4 h-4 text-[#465A69]" aria-hidden="true" />
+              </summary>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-3 mt-3 border-t border-[#EDF2F6]">
+                {mod.entities.map((ent) => (
+                  <div key={`${ent.schema}.${ent.table}`} className="erp-panel-muted p-3 space-y-1">
+                    <div className="font-bold tabular-nums text-[#172B3A]">
+                      {ent.schema}.{ent.table}
+                    </div>
+                    <div className="text-[#465A69]">{ent.columns.join(' · ')}</div>
+                  </div>
+                ))}
+              </div>
+            </details>
           </div>
         )
       )}

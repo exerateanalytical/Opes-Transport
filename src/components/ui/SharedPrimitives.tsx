@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   CheckCircle2,
   AlertTriangle,
@@ -45,21 +45,72 @@ export const StatusLabel: React.FC<{
   );
 };
 
+export const FeedbackBanner: React.FC<{
+  tone: Exclude<SemanticTone, 'neutral'>;
+  text: string;
+  onDismiss?: () => void;
+  dismissLabel?: string;
+}> = ({ tone, text, onDismiss, dismissLabel = 'Dismiss' }) => {
+  const palette: Record<Exclude<SemanticTone, 'neutral'>, string> = {
+    success: 'bg-[#E9F5EF] border-[#B7DFCC] text-[#176448]',
+    warning: 'bg-[#FFF4DB] border-[#E8CF96] text-[#7A4600]',
+    danger: 'bg-[#FCECEC] border-[#E8B8B8] text-[#A12222]',
+    info: 'bg-[#EAF2FA] border-[#BCD4EA] text-[#215C91]',
+  };
+  const Icon =
+    tone === 'success'
+      ? CheckCircle2
+      : tone === 'warning'
+      ? AlertTriangle
+      : tone === 'danger'
+      ? XCircle
+      : Info;
+
+  return (
+    <div
+      role={tone === 'danger' || tone === 'warning' ? 'alert' : 'status'}
+      className={`erp-panel p-3.5 flex items-center justify-between gap-3 text-xs ${palette[tone]}`}
+    >
+      <div className="flex items-start sm:items-center gap-2 font-semibold min-w-0">
+        <Icon className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0" aria-hidden="true" />
+        <span className="break-words">{text}</span>
+      </div>
+      {onDismiss && (
+        <button
+          type="button"
+          onClick={onDismiss}
+          className="text-xs font-semibold underline shrink-0 min-h-[32px] px-1"
+        >
+          {dismissLabel}
+        </button>
+      )}
+    </div>
+  );
+};
+
 export const MetricCard: React.FC<{
   label: string;
   value: string;
   detail: string;
   tone?: SemanticTone;
 }> = ({ label, value, detail, tone = 'neutral' }) => {
+  const detailColor =
+    tone === 'warning'
+      ? 'text-[#7A4600]'
+      : tone === 'danger'
+      ? 'text-[#A12222]'
+      : tone === 'success'
+      ? 'text-[#176448]'
+      : 'text-[#465A69]';
+
   return (
     <div className="erp-panel p-4 flex flex-col justify-between gap-2 min-w-0">
       <div className="text-xs font-medium text-[#465A69]">{label}</div>
-      <div className="text-[26px] leading-tight font-bold text-[#172B3A] tabular-nums truncate">
+      <div className="text-[24px] leading-tight font-bold text-[#172B3A] tabular-nums truncate">
         {value}
       </div>
-      <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#EDF2F6] text-xs text-[#465A69]">
-        <span className="truncate">{detail}</span>
-        {tone !== 'neutral' && <StatusLabel tone={tone} label={tone === 'warning' ? 'Alert' : tone === 'danger' ? 'Blocked' : 'Verified'} />}
+      <div className={`pt-1.5 border-t border-[#EDF2F6] text-xs font-medium truncate ${detailColor}`}>
+        {detail}
       </div>
     </div>
   );
@@ -75,7 +126,7 @@ export const BackendUnavailableBanner: React.FC<{
   return (
     <div
       role="status"
-      className="bg-[#FFF4DB] border-b border-[#E8CF96] px-4 py-2.5 text-[#7A4600] text-xs flex flex-wrap items-center justify-between gap-3 no-print"
+      className="bg-[#FFF4DB] border-b border-[#E8CF96] px-4 py-2 text-[#7A4600] text-xs flex flex-wrap items-center justify-between gap-3 no-print"
     >
       <div className="flex items-start sm:items-center gap-2.5 min-w-0">
         <ServerCrash className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0" aria-hidden="true" />
@@ -88,9 +139,9 @@ export const BackendUnavailableBanner: React.FC<{
       <button
         type="button"
         onClick={onInspectBackend}
-        className="px-3 py-1.5 min-h-[36px] bg-white border border-[#D6DFE7] rounded-[6px] text-xs font-semibold text-[#172B3A] hover:bg-[#EDF2F6] whitespace-nowrap shrink-0"
+        className="px-3 py-1.5 min-h-[34px] bg-white border border-[#D6DFE7] rounded-[6px] text-xs font-semibold text-[#172B3A] hover:bg-[#EDF2F6] whitespace-nowrap shrink-0"
       >
-        Java 21 / SQL Artifacts
+        {t(locale, 'inspectBackendBtn')}
       </button>
     </div>
   );
@@ -105,14 +156,14 @@ export const OfflineGateBanner: React.FC<{
   return (
     <div
       role="alert"
-      className="bg-[#FCECEC] border-b border-[#E8B8B8] px-4 py-2.5 text-[#A12222] text-xs flex flex-wrap items-center justify-between gap-2 no-print"
+      className="bg-[#FCECEC] border-b border-[#E8B8B8] px-4 py-2 text-[#A12222] text-xs flex flex-wrap items-center justify-between gap-2 no-print"
     >
       <div className="flex items-center gap-2 font-semibold">
         <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
         <span>{t(locale, 'offlineMode')}</span>
         <span aria-hidden="true">·</span>
         <span className="font-normal">
-          {t(locale, 'offlineBlockedLabel')} · Last sync: {formatDoualaDateTime(lastSyncIso, locale)}
+          {t(locale, 'offlineBlockedLabel')} · Sync: {formatDoualaDateTime(lastSyncIso, locale)}
         </span>
       </div>
       <StatusLabel tone="danger" label="T2 / T3 Locked" />
@@ -161,6 +212,26 @@ export const ConfirmActionDialog: React.FC<{
   onConfirm,
 }) => {
   const [reason, setReason] = React.useState('');
+  const reasonRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (open) {
+      setReason('');
+      setTimeout(() => reasonRef.current?.focus(), 20);
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onCancel();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onCancel]);
+
   if (!open) return null;
 
   return (
@@ -168,6 +239,9 @@ export const ConfirmActionDialog: React.FC<{
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirm-dialog-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onCancel();
+      }}
       className="fixed inset-0 bg-[#172B3A]/40 z-50 flex items-center justify-center p-4"
     >
       <div className="bg-white border border-[#D6DFE7] rounded-[12px] max-w-lg w-full p-6 space-y-4">
@@ -204,11 +278,12 @@ export const ConfirmActionDialog: React.FC<{
               Mandatory Audit Reason / Evidence Reference *
             </label>
             <textarea
+              ref={reasonRef}
               id="action-reason"
               rows={2}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              placeholder="Provide operational or financial justification..."
+              placeholder="Provide operational or financial justification (min 4 characters)..."
               className="erp-input w-full"
             />
           </div>
@@ -216,7 +291,7 @@ export const ConfirmActionDialog: React.FC<{
 
         <div className="flex justify-end gap-3 pt-2">
           <button type="button" onClick={onCancel} className="erp-btn-secondary">
-            Cancel
+            {t(locale, 'cancel')}
           </button>
           <button
             type="button"
@@ -227,7 +302,7 @@ export const ConfirmActionDialog: React.FC<{
             }}
             className="erp-btn-primary"
           >
-            Confirm & Execute
+            {t(locale, 'confirmExecute')}
           </button>
         </div>
       </div>
@@ -266,8 +341,12 @@ export const SeatMapAndList: React.FC<{
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="text-xs text-[#465A69]">
-          Legend: Available · Selected · Held (TTL) · Sold · Blocked
+        <div className="flex flex-wrap items-center gap-3 text-xs text-[#465A69]">
+          <span>Available</span>
+          <span className="font-semibold text-[#17446B]">Selected: {selectedSeat}</span>
+          <span className="text-[#7A4600]">Held ({heldSeats.length})</span>
+          <span>Sold ({occupiedSeats.length})</span>
+          <span className="text-[#A12222]">Blocked ({blockedSeats.length})</span>
         </div>
         <div className="flex gap-1 bg-[#EDF2F6] p-1 rounded-[6px] border border-[#D6DFE7]">
           <button

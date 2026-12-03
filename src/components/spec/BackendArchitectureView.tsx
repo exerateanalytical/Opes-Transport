@@ -1,9 +1,23 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { SPEC_DATA } from '../../data/generatedSpec';
 import { StatusLabel } from '../ui/SharedPrimitives';
-import { Database, ShieldCheck, FileCode2, Server } from 'lucide-react';
+import { Database, ShieldCheck, Server, Copy, Check } from 'lucide-react';
 
 export const BackendArchitectureView: React.FC = () => {
+  const [copied, setCopied] = useState(false);
+
+  const runCmds = `cd backend && ./mvnw verify\ndocker compose -f infra/compose.dev.yml up --build`;
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(runCmds);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setCopied(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <section className="erp-panel p-5 space-y-2">
@@ -66,19 +80,24 @@ export const BackendArchitectureView: React.FC = () => {
             <li><code>ApprovalService</code> — Immutable SHA-256 payload digest + transactional one-time consumption + maker != checker verification.</li>
             <li><code>HoldBookingHandler</code> — Atomic PostgreSQL seat hold mapping SQLSTATE <code>23P01</code> to RFC 9457 <code>409 SEAT_UNAVAILABLE</code>.</li>
             <li><code>PaymentGatewayAdapter</code> — Fail-closed MTN MoMo / Orange Money adapter returning <code>503 SERVICE_UNAVAILABLE</code> without verified credentials.</li>
-            <li><code>RbacAndSecurityTest</code> & <code>ArchitectureBoundariesTest</code> — Testcontainers PostgreSQL + MockMvc + ArchUnit verification.</li>
+            <li><code>RbacAndSecurityTest</code> &amp; <code>ArchitectureBoundariesTest</code> — Testcontainers PostgreSQL + MockMvc + ArchUnit verification.</li>
           </ul>
         </section>
       </div>
 
-      <section className="erp-panel p-5 space-y-2 text-xs">
-        <div className="font-bold text-[#172B3A] flex items-center gap-2">
-          <Server className="w-4 h-4 text-[#17446B]" />
-          <span>External Verification Commands (Docker / JDK 21 Host)</span>
+      <section className="erp-panel p-5 space-y-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="font-bold text-[#172B3A] flex items-center gap-2">
+            <Server className="w-4 h-4 text-[#17446B]" />
+            <span>External Verification Commands (Docker / JDK 21 Host)</span>
+          </div>
+          <button type="button" onClick={handleCopy} className="erp-btn-secondary py-1.5 min-h-[36px] inline-flex items-center gap-1.5">
+            {copied ? <Check className="w-3.5 h-3.5 text-[#176448]" /> : <Copy className="w-3.5 h-3.5" />}
+            <span>{copied ? 'Copied' : 'Copy Commands'}</span>
+          </button>
         </div>
         <pre className="p-3 bg-[#F6F8FA] border border-[#D6DFE7] rounded-[6px] overflow-x-auto tabular-nums">
-{`cd backend && ./mvnw verify
-docker compose -f infra/compose.dev.yml up --build`}
+          {runCmds}
         </pre>
       </section>
     </div>

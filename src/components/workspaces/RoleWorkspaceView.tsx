@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   WorkflowTaskItem,
   AuditChainEntry,
@@ -12,13 +12,18 @@ import {
   getRoleWorkspace,
   canSeeRestrictedSalary,
   maskPhoneForRole,
+  canRoleReadPage,
 } from '../../auth/rbacEngine';
 import { SPEC_DATA } from '../../data/generatedSpec';
 import { LocaleCode, formatXaf, formatDoualaDateTime, t } from '../../i18n/translations';
-import { MetricCard, StatusLabel, ConfirmActionDialog, EmptyState } from '../ui/SharedPrimitives';
 import {
-  CheckCircle2,
-  ShieldAlert,
+  MetricCard,
+  StatusLabel,
+  FeedbackBanner,
+  ConfirmActionDialog,
+  EmptyState,
+} from '../ui/SharedPrimitives';
+import {
   ArrowRight,
   LockKeyhole,
   UserCheck,
@@ -70,6 +75,12 @@ export const RoleWorkspaceView: React.FC<RoleWorkspaceViewProps> = ({
   const visibleTasks = tasks.filter(
     (tk) => (tk.assignedRole === roleCode || roleCode === 'AUDITOR') && (isHqScope || tk.branchId === branchId)
   );
+
+  const readableModules = useMemo(() => {
+    return SPEC_DATA.modules.filter((m) =>
+      SPEC_DATA.pages.some((p) => p.moduleId === m.id && canRoleReadPage(roleCode, p.pageId, p.readPermission))
+    );
+  }, [roleCode]);
 
   const branchTrips = isHqScope ? SYNTHETIC_TRIPS : SYNTHETIC_TRIPS.filter((tr) => tr.originBranchId === branchId);
   const totalSeats = branchTrips.reduce((s, tr) => s + tr.totalSeats, 0);
@@ -146,11 +157,11 @@ export const RoleWorkspaceView: React.FC<RoleWorkspaceViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Role Header — strictly customized per role */}
+      {/* Role Header — strictly customized per role without crowded metadata pills */}
       <section className="erp-panel p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1.5 min-w-0">
           <div className="flex flex-wrap items-center gap-2 text-xs text-[#465A69]">
-            <span className="font-semibold text-[#17446B]">{ws.role}</span>
+            <span className="font-bold text-[#17446B]">{ws.role}</span>
             <span aria-hidden="true">·</span>
             <span>Preset: {ws.layoutPreset}</span>
             <span aria-hidden="true">·</span>
@@ -160,48 +171,33 @@ export const RoleWorkspaceView: React.FC<RoleWorkspaceViewProps> = ({
           </div>
           <h1 className="text-[24px] leading-tight font-bold text-[#172B3A]">{ws.title}</h1>
           <p className="text-xs text-[#465A69]">
-            Scope Contract: <span className="font-semibold text-[#172B3A]">{ws.scopeContract}</span>
+            {t(locale, 'scopeContractLabel')}: <span className="font-semibold text-[#172B3A]">{ws.scopeContract}</span>
             <span className="mx-1.5" aria-hidden="true">·</span>
-            Branch Binding:{' '}
+            {t(locale, 'branchBindingLabel')}:{' '}
             <span className="tabular-nums font-semibold text-[#172B3A]">
               {isHqScope ? 'HQ_AGGREGATE' : branchId}
             </span>
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <StatusLabel
-            tone={isOffline ? 'warning' : 'info'}
-            label={`${ws.readPermissions.length} Pages · ${ws.conditionalActionPermissions.length} Grants · ${ws.withheldActionPermissions.length} Withheld`}
-          />
+        <div className="flex flex-wrap items-center gap-4 text-xs text-[#465A69] shrink-0 lg:text-right">
+          <div>
+            <div className="font-semibold text-[#172B3A] tabular-nums">{ws.readPermissions.length} Readable Pages</div>
+            <div className="tabular-nums">
+              {ws.conditionalActionPermissions.length} Grants · {ws.withheldActionPermissions.length} Withheld
+            </div>
+          </div>
+          {isOffline && <StatusLabel tone="warning" label="Offline Protected" />}
         </div>
       </section>
 
       {policyBanner && (
-        <div
-          role="status"
-          className={`erp-panel p-3.5 flex items-center justify-between gap-3 text-xs ${
-            policyBanner.tone === 'success'
-              ? 'bg-[#E9F5EF] border-[#B7DFCC] text-[#176448]'
-              : 'bg-[#FCECEC] border-[#E8B8B8] text-[#A12222]'
-          }`}
-        >
-          <div className="flex items-center gap-2 font-semibold">
-            {policyBanner.tone === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-            ) : (
-              <ShieldAlert className="w-4 h-4 shrink-0" />
-            )}
-            <span>{policyBanner.text}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setPolicyBanner(null)}
-            className="text-xs font-semibold underline shrink-0"
-          >
-            Dismiss
-          </button>
-        </div>
+        <FeedbackBanner
+          tone={policyBanner.tone}
+          text={policyBanner.text}
+          dismissLabel={t(locale, 'dismiss')}
+          onDismiss={() => setPolicyBanner(null)}
+        />
       )}
 
       {/* Quick Actions BEFORE KPIs per UX-SEC-002 Section 4 */}
@@ -240,12 +236,12 @@ export const RoleWorkspaceView: React.FC<RoleWorkspaceViewProps> = ({
 
       {/* Role-Specific Scoped KPIs */}
       <section aria-labelledby="role-kpis-heading" className="space-y-2">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 id="role-kpis-heading" className="text-sm font-bold text-[#172B3A]">
             {t(locale, 'kpis')}
           </h2>
           <span className="text-xs text-[#465A69] tabular-nums">
-            As of {formatDoualaDateTime(new Date().toISOString(), locale)} (Africa/Douala)
+            {formatDoualaDateTime(new Date().toISOString(), locale)} (Africa/Douala)
           </span>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -275,13 +271,15 @@ export const RoleWorkspaceView: React.FC<RoleWorkspaceViewProps> = ({
               </h2>
               <p className="text-xs text-[#465A69] mt-0.5">{ws.urgentQueue}</p>
             </div>
-            <StatusLabel tone="neutral" label={`${visibleTasks.length} Scoped Items`} />
+            <span className="text-xs font-semibold text-[#465A69] tabular-nums shrink-0">
+              {visibleTasks.length} Items
+            </span>
           </div>
 
           {visibleTasks.length === 0 ? (
             <EmptyState
-              title="Queue Clear for Active Scope"
-              description={`No pending tasks assigned to ${ws.role} in ${branchId}.`}
+              title={t(locale, 'queueClearTitle')}
+              description={`${ws.role} · ${branchId}`}
             />
           ) : (
             <div className="divide-y divide-[#EDF2F6]">
@@ -363,11 +361,11 @@ export const RoleWorkspaceView: React.FC<RoleWorkspaceViewProps> = ({
             <div className="pt-4 border-t border-[#D6DFE7] space-y-2">
               <div className="flex items-center justify-between">
                 <h3 className="text-xs font-bold text-[#172B3A]">
-                  Field-Level Authorization Check (Employee Compensation)
+                  Field-Level Authorization (Employee Compensation)
                 </h3>
                 <StatusLabel
                   tone={canSeeRestrictedSalary(roleCode) ? 'success' : 'warning'}
-                  label={canSeeRestrictedSalary(roleCode) ? 'Salary Unmasked' : 'Salary Redacted'}
+                  label={canSeeRestrictedSalary(roleCode) ? t(locale, 'salaryUnmasked') : t(locale, 'salaryRedacted')}
                 />
               </div>
               <div className="overflow-x-auto border border-[#D6DFE7] rounded-[6px]">
@@ -397,6 +395,28 @@ export const RoleWorkspaceView: React.FC<RoleWorkspaceViewProps> = ({
                     ))}
                   </tbody>
                 </table>
+              </div>
+            </div>
+          )}
+
+          {/* Scoped Accessible Modules Quick Directory */}
+          {readableModules.length > 0 && (
+            <div className="pt-4 border-t border-[#D6DFE7] space-y-2">
+              <h3 className="text-xs font-bold text-[#172B3A]">
+                Authorized Modules for {ws.role} ({readableModules.length})
+              </h3>
+              <div className="flex flex-wrap gap-1.5">
+                {readableModules.slice(0, 12).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => onNavigateModulePage(m.id)}
+                    className="px-2.5 py-1.5 min-h-[34px] text-xs font-medium bg-[#F6F8FA] hover:bg-[#EAF2FA] border border-[#D6DFE7] rounded-[6px] text-[#172B3A]"
+                  >
+                    <span className="tabular-nums font-bold text-[#17446B] mr-1">{m.id}</span>
+                    <span>{m.name}</span>
+                  </button>
+                ))}
               </div>
             </div>
           )}
@@ -436,7 +456,7 @@ export const RoleWorkspaceView: React.FC<RoleWorkspaceViewProps> = ({
                             onClick={() => onNavigateModulePage(moduleIdFromPageId(stepPageId), stepPageId)}
                             className="text-[#17446B] font-semibold underline"
                           >
-                            Open {stepPageId}
+                            {t(locale, 'openModuleAction')} {stepPageId}
                           </button>
                         ) : (
                           onOpenPublicPortal && (
@@ -445,7 +465,7 @@ export const RoleWorkspaceView: React.FC<RoleWorkspaceViewProps> = ({
                               onClick={onOpenPublicPortal}
                               className="text-[#17446B] font-semibold underline"
                             >
-                              Open Public Route
+                              {t(locale, 'openModuleAction')} Public Route
                             </button>
                           )
                         )}
@@ -460,7 +480,7 @@ export const RoleWorkspaceView: React.FC<RoleWorkspaceViewProps> = ({
           <div className="erp-panel-muted p-3 space-y-1.5 text-xs">
             <div className="font-semibold text-[#172B3A] flex items-center gap-1.5">
               <UserCheck className="w-4 h-4 text-[#17446B]" aria-hidden="true" />
-              <span>Cross-Role Handoff Rule</span>
+              <span>{t(locale, 'crossRoleHandoffLabel')}</span>
             </div>
             <p className="text-[#465A69]">{ws.crossRoleHandoff}</p>
           </div>
@@ -468,7 +488,7 @@ export const RoleWorkspaceView: React.FC<RoleWorkspaceViewProps> = ({
           <div className="erp-panel-muted p-3 space-y-1.5 text-xs">
             <div className="font-semibold text-[#A12222] flex items-center gap-1.5">
               <AlertTriangle className="w-4 h-4" aria-hidden="true" />
-              <span>Mandatory Denial Examples</span>
+              <span>{t(locale, 'mandatoryDenialsLabel')}</span>
             </div>
             <p className="text-[#465A69]">{ws.denyExamples}</p>
           </div>

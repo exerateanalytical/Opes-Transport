@@ -6,6 +6,7 @@ export interface BranchRecord {
   type: 'TERMINAL' | 'DEPOT' | 'COUNTER' | 'HQ';
   status: 'ACTIVE' | 'MAINTENANCE';
   activeCounters: number;
+  hours: string;
 }
 
 export interface TripRecord {
@@ -78,6 +79,48 @@ export interface SyscohadaAccount {
   status: 'ACTIVE' | 'DRAFT_PENDING_APPROVAL';
 }
 
+export interface VehicleRecord {
+  plate: string;
+  model: string;
+  homeBranchId: string;
+  odometerKm: number;
+  capacitySeats: number;
+  nextServiceKm: number;
+  safetyStatus: 'CLEARED' | 'WORKSHOP_HOLD' | 'INSPECTION_DUE';
+}
+
+export interface WorkOrderRecord {
+  id: string;
+  vehiclePlate: string;
+  branchId: string;
+  summary: string;
+  assignedMechanic: string;
+  makerId: string;
+  partsCostXaf: number;
+  status: 'IN_PROGRESS' | 'AWAITING_INDEPENDENT_RELEASE' | 'RELEASED';
+}
+
+export interface CorridorFareRecord {
+  corridorCode: string;
+  origin: string;
+  destination: string;
+  distanceKm: number;
+  standardFareXaf: number;
+  vipFareXaf: number;
+  dailyDepartures: number;
+  status: 'PUBLISHED' | 'DRAFT';
+}
+
+export interface SupportCaseRecord {
+  caseId: string;
+  branchId: string;
+  customerMask: string;
+  category: string;
+  subjectRef: string;
+  status: 'OPEN' | 'IN_REVIEW' | 'ESCALATED' | 'RESOLVED';
+  slaHoursRemaining: number;
+}
+
 export interface AuditChainEntry {
   seq: number;
   eventKey: string;
@@ -91,11 +134,11 @@ export interface AuditChainEntry {
 }
 
 export const SYNTHETIC_BRANCHES: BranchRecord[] = [
-  { id: 'YAO-MVA', code: 'YAO-MVA', name: 'Yaoundé Mvan Terminal', city: 'Yaoundé', type: 'TERMINAL', status: 'ACTIVE', activeCounters: 8 },
-  { id: 'DLA-AKW', code: 'DLA-AKW', name: 'Douala Akwa Hub', city: 'Douala', type: 'TERMINAL', status: 'ACTIVE', activeCounters: 6 },
-  { id: 'BAF-CEN', code: 'BAF-CEN', name: 'Bafoussam Central Depot', city: 'Bafoussam', type: 'DEPOT', status: 'ACTIVE', activeCounters: 4 },
-  { id: 'GRA-NTH', code: 'GRA-NTH', name: 'Garoua North Station', city: 'Garoua', type: 'TERMINAL', status: 'ACTIVE', activeCounters: 3 },
-  { id: 'KBI-PRT', code: 'KBI-PRT', name: 'Kribi Coastal Counter', city: 'Kribi', type: 'COUNTER', status: 'ACTIVE', activeCounters: 2 },
+  { id: 'YAO-MVA', code: 'YAO-MVA', name: 'Yaoundé Mvan Terminal', city: 'Yaoundé', type: 'TERMINAL', status: 'ACTIVE', activeCounters: 8, hours: '04:30 – 22:30' },
+  { id: 'DLA-AKW', code: 'DLA-AKW', name: 'Douala Akwa Hub', city: 'Douala', type: 'TERMINAL', status: 'ACTIVE', activeCounters: 6, hours: '04:30 – 22:30' },
+  { id: 'BAF-CEN', code: 'BAF-CEN', name: 'Bafoussam Central Depot', city: 'Bafoussam', type: 'DEPOT', status: 'ACTIVE', activeCounters: 4, hours: '05:00 – 20:00' },
+  { id: 'GRA-NTH', code: 'GRA-NTH', name: 'Garoua North Station', city: 'Garoua', type: 'TERMINAL', status: 'ACTIVE', activeCounters: 3, hours: '05:30 – 19:30' },
+  { id: 'KBI-PRT', code: 'KBI-PRT', name: 'Kribi Coastal Counter', city: 'Kribi', type: 'COUNTER', status: 'ACTIVE', activeCounters: 2, hours: '06:00 – 19:00' },
 ];
 
 export const SYNTHETIC_TRIPS: TripRecord[] = [
@@ -244,6 +287,48 @@ export const SYNTHETIC_SYSCOHADA_ACCOUNTS: SyscohadaAccount[] = [
   { code: '706100', name: 'Ventes Billetterie Passagers', accountClass: 'REVENUE', debitTotalXaf: 0, creditTotalXaf: 18450000, status: 'ACTIVE' },
   { code: '604200', name: 'Achats Carburant & Lubrifiants', accountClass: 'EXPENSE', debitTotalXaf: 6120000, creditTotalXaf: 0, status: 'ACTIVE' },
   { code: '624100', name: 'Entretien & Pneumatiques', accountClass: 'EXPENSE', debitTotalXaf: 2340000, creditTotalXaf: 0, status: 'DRAFT_PENDING_APPROVAL' },
+];
+
+export const SYNTHETIC_VEHICLES: VehicleRecord[] = [
+  { plate: 'CE-482-KT', model: 'Yutong ZK6122H9 (48 Seats)', homeBranchId: 'YAO-MVA', odometerKm: 142850, capacitySeats: 48, nextServiceKm: 150000, safetyStatus: 'CLEARED' },
+  { plate: 'LT-914-AB', model: 'Mercedes-Benz Travego (56 Seats)', homeBranchId: 'DLA-AKW', odometerKm: 218400, capacitySeats: 56, nextServiceKm: 218500, safetyStatus: 'WORKSHOP_HOLD' },
+  { plate: 'CE-719-MX', model: 'King Long XMQ6127 (48 Seats)', homeBranchId: 'YAO-MVA', odometerKm: 98310, capacitySeats: 48, nextServiceKm: 105000, safetyStatus: 'CLEARED' },
+  { plate: 'OU-305-CD', model: 'Toyota Coaster Express (30 Seats)', homeBranchId: 'BAF-CEN', odometerKm: 164200, capacitySeats: 30, nextServiceKm: 165000, safetyStatus: 'INSPECTION_DUE' },
+];
+
+export const SYNTHETIC_WORK_ORDERS: WorkOrderRecord[] = [
+  {
+    id: 'WO-2026-412',
+    vehiclePlate: 'LT-914-AB',
+    branchId: 'DLA-AKW',
+    summary: 'Rear air-brake actuator replacement & ABS sensor calibration',
+    assignedMechanic: 'Jean-Paul Talla (MECHANIC)',
+    makerId: 'USER-MECHANIC-03',
+    partsCostXaf: 185000,
+    status: 'AWAITING_INDEPENDENT_RELEASE',
+  },
+  {
+    id: 'WO-2026-419',
+    vehiclePlate: 'OU-305-CD',
+    branchId: 'BAF-CEN',
+    summary: '165,000 km scheduled preventive oil & fuel-filter service',
+    assignedMechanic: 'Workshop Team Bafoussam',
+    makerId: 'USER-MECHANIC-07',
+    partsCostXaf: 68000,
+    status: 'IN_PROGRESS',
+  },
+];
+
+export const SYNTHETIC_CORRIDORS: CorridorFareRecord[] = [
+  { corridorCode: 'YAO-DLA', origin: 'Yaoundé Mvan', destination: 'Douala Akwa', distanceKm: 245, standardFareXaf: 5000, vipFareXaf: 7500, dailyDepartures: 12, status: 'PUBLISHED' },
+  { corridorCode: 'DLA-BAF', origin: 'Douala Akwa', destination: 'Bafoussam Central', distanceKm: 270, standardFareXaf: 4500, vipFareXaf: 5500, dailyDepartures: 8, status: 'PUBLISHED' },
+  { corridorCode: 'YAO-KBI', origin: 'Yaoundé Mvan', destination: 'Kribi Coastal', distanceKm: 280, standardFareXaf: 5000, vipFareXaf: 6000, dailyDepartures: 5, status: 'PUBLISHED' },
+  { corridorCode: 'YAO-GRA', origin: 'Yaoundé Mvan', destination: 'Garoua North', distanceKm: 980, standardFareXaf: 16500, vipFareXaf: 22000, dailyDepartures: 2, status: 'PUBLISHED' },
+];
+
+export const SYNTHETIC_SUPPORT_CASES: SupportCaseRecord[] = [
+  { caseId: 'CS-2026-109', branchId: 'YAO-MVA', customerMask: '+2376****81', category: 'REFUND_DISPUTE', subjectRef: 'PNR-7741-CM', status: 'IN_REVIEW', slaHoursRemaining: 4 },
+  { caseId: 'CS-2026-114', branchId: 'DLA-AKW', customerMask: '+2376****00', category: 'PARCEL_DELAY', subjectRef: 'WB-DLA-90115', status: 'OPEN', slaHoursRemaining: 8 },
 ];
 
 export const INITIAL_AUDIT_CHAIN: AuditChainEntry[] = [
