@@ -17,12 +17,14 @@ import {
   SeatMapAndList,
   ReceiptPreview,
   StatusLabel,
+  AutoSaveStatusIndicator,
   FeedbackBanner,
   AgencyLetterheadConfig,
   OfficialLetterheadBanner,
   OfficialStampAndSignatureBlock,
   QuickPopupModal,
 } from '../ui/SharedPrimitives';
+import { useAutoSaveForm } from '../../hooks/useAutoSaveForm';
 import { QrCodeDisplay } from '../ui/QrCodeDisplay';
 import {
   DocumentTemplatePayload,
@@ -94,6 +96,8 @@ export const AgencyPosSurface: React.FC<{
   isOffline: boolean;
   backendStatus?: BackendConnectionStatus;
   letterhead?: AgencyLetterheadConfig;
+  formDrafts?: Record<string, Record<string, string>>;
+  onSaveDraft?: (draftKey: string, values: Record<string, string>) => void;
   onVerifyQr?: (docRef: string, docType: string) => void;
   onRecordAudit: AuditRecorder;
 }> = ({
@@ -103,28 +107,84 @@ export const AgencyPosSurface: React.FC<{
   isOffline,
   backendStatus = 'UNAVAILABLE_IN_PREVIEW',
   letterhead,
+  formDrafts,
+  onSaveDraft,
   onVerifyQr,
   onRecordAudit,
 }) => {
   const [posTab, setPosTab] = useState<'TICKETING' | 'PARCELS' | 'SHIFT_CLOSE'>('TICKETING');
-  const [selectedTripId, setSelectedTripId] = useState(SYNTHETIC_TRIPS[0].id);
-  const [selectedSeat, setSelectedSeat] = useState('05B');
-  const [paxName, setPaxName] = useState('');
-  const [paxPhone, setPaxPhone] = useState('');
-  const [cashTendered, setCashTendered] = useState('');
-  const [tenderMethod, setTenderMethod] = useState<'CASH' | 'MOMO_MTN' | 'ORANGE_MONEY'>('CASH');
   const [issuedPnr, setIssuedPnr] = useState<{ pnr: string; duplicate: boolean } | null>(null);
   const [issuedWaybill, setIssuedWaybill] = useState<{ wb: string; sender: string; recipient: string; dest: string; fee: number } | null>(null);
   const [posBanner, setPosBanner] = useState<{ tone: 'danger' | 'success' | 'warning'; text: string } | null>(null);
-
-  const [senderName, setSenderName] = useState('');
-  const [recipientName, setRecipientName] = useState('');
-  const [parcelWeightKg, setParcelWeightKg] = useState('8');
-  const [parcelDestCity, setParcelDestCity] = useState('Douala Akwa');
-
-  const [blindCashCount, setBlindCashCount] = useState('');
   const [shiftClosed, setShiftClosed] = useState(false);
   const expectedShiftCashXaf = 285000;
+
+  const ticketingKey = `POS_TICKETING_${branchId}`;
+  const ticketingForm = useAutoSaveForm({
+    formKey: ticketingKey,
+    initialValues: {
+      tripId: SYNTHETIC_TRIPS[0].id,
+      seat: '05B',
+      paxName: '',
+      paxPhone: '',
+      tenderMethod: 'CASH',
+      cashTendered: '',
+    },
+    persistedValues: formDrafts?.[ticketingKey],
+    moduleId: 'M08',
+    branchId,
+    roleCode,
+    isOffline,
+    backendStatus,
+    onSyncDraft: onSaveDraft,
+  });
+
+  const parcelKey = `POS_PARCEL_${branchId}`;
+  const parcelForm = useAutoSaveForm({
+    formKey: parcelKey,
+    initialValues: {
+      senderName: '',
+      recipientName: '',
+      destCity: 'Douala Akwa',
+      weightKg: '8',
+    },
+    persistedValues: formDrafts?.[parcelKey],
+    moduleId: 'M16',
+    branchId,
+    roleCode,
+    isOffline,
+    backendStatus,
+    onSyncDraft: onSaveDraft,
+  });
+
+  const shiftCloseKey = `POS_SHIFT_CLOSE_${branchId}`;
+  const shiftCloseForm = useAutoSaveForm({
+    formKey: shiftCloseKey,
+    initialValues: {
+      blindCashCount: '',
+    },
+    persistedValues: formDrafts?.[shiftCloseKey],
+    moduleId: 'M33',
+    branchId,
+    roleCode,
+    isOffline,
+    backendStatus,
+    onSyncDraft: onSaveDraft,
+  });
+
+  const selectedTripId = ticketingForm.values.tripId;
+  const selectedSeat = ticketingForm.values.seat;
+  const paxName = ticketingForm.values.paxName;
+  const paxPhone = ticketingForm.values.paxPhone;
+  const cashTendered = ticketingForm.values.cashTendered;
+  const tenderMethod = (ticketingForm.values.tenderMethod || 'CASH') as 'CASH' | 'MOMO_MTN' | 'ORANGE_MONEY';
+
+  const senderName = parcelForm.values.senderName;
+  const recipientName = parcelForm.values.recipientName;
+  const parcelWeightKg = parcelForm.values.weightKg;
+  const parcelDestCity = parcelForm.values.destCity;
+
+  const blindCashCount = shiftCloseForm.values.blindCashCount;
 
   const trip = SYNTHETIC_TRIPS.find((tr) => tr.id === selectedTripId) || SYNTHETIC_TRIPS[0];
   const branchName = SYNTHETIC_BRANCHES.find((b) => b.id === branchId)?.name || branchId;
@@ -132,171 +192,174 @@ export const AgencyPosSurface: React.FC<{
   const changeXaf = cashTendered ? Math.max(0, Number(cashTendered) - trip.fareXaf) : 0;
 
   const handleIssue = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setPosBanner(null);
-    if (!paxName.trim() || !paxPhone.trim()) {
-      setPosBanner({ tone: 'danger', text: 'Passenger full name and mobile phone are required.' });
-      return;
-    }
-    if (tenderMethod === 'MOMO_MTN' || tenderMethod === 'ORANGE_MONEY') {
-      if (backendStatus === 'JAVA_CONNECTED') {
-        const payRes = await initiatePaymentApi(
-          tenderMethod,
-          trip.fareXaf,
-          paxPhone,
-          `${trip.id}-${selectedSeat}`,
-          isOffline
-        );
-        if (!payRes.ok) {
+    await ticketingForm.handleSubmit(async (vals) => {
+      setPosBanner(null);
+      const method = (vals.tenderMethod || 'CASH') as 'CASH' | 'MOMO_MTN' | 'ORANGE_MONEY';
+      if (!vals.paxName.trim() || !vals.paxPhone.trim()) {
+        setPosBanner({ tone: 'danger', text: 'Passenger full name and mobile phone are required.' });
+        return;
+      }
+      if (method === 'MOMO_MTN' || method === 'ORANGE_MONEY') {
+        if (backendStatus === 'JAVA_CONNECTED') {
+          const payRes = await initiatePaymentApi(
+            method,
+            trip.fareXaf,
+            vals.paxPhone,
+            `${trip.id}-${vals.seat}`,
+            isOffline
+          );
+          if (!payRes.ok) {
+            onRecordAudit({
+              eventKey: `AUD-${Date.now().toString().slice(-5)}`,
+              actor: `${roleCode.toLowerCase()}.pos`,
+              role: roleCode,
+              command: `pos.payment.initiate.${method.toLowerCase()}`,
+              decision: 'DENY',
+              reason: payRes.problem?.code || `HTTP_${payRes.status}`,
+            });
+            setPosBanner({
+              tone: 'warning',
+              text: payRes.problem?.detail || t(locale, 'pspBlockedLabel'),
+            });
+            return;
+          }
           onRecordAudit({
             eventKey: `AUD-${Date.now().toString().slice(-5)}`,
             actor: `${roleCode.toLowerCase()}.pos`,
             role: roleCode,
-            command: `pos.payment.initiate.${tenderMethod.toLowerCase()}`,
-            decision: 'DENY',
-            reason: payRes.problem?.code || `HTTP_${payRes.status}`,
+            command: `pos.payment.initiate.${method.toLowerCase()}`,
+            decision: 'ALLOW',
+            reason: 'INTENT_SUBMITTED',
           });
           setPosBanner({
-            tone: 'warning',
-            text: payRes.problem?.detail || t(locale, 'pspBlockedLabel'),
+            tone: 'success',
+            text: `${method === 'MOMO_MTN' ? 'MTN MoMo' : 'Orange Money'} payment request sent to customer phone.`,
           });
           return;
         }
+
         onRecordAudit({
           eventKey: `AUD-${Date.now().toString().slice(-5)}`,
           actor: `${roleCode.toLowerCase()}.pos`,
           role: roleCode,
-          command: `pos.payment.initiate.${tenderMethod.toLowerCase()}`,
+          command: `pos.payment.initiate.${method.toLowerCase()}`,
+          decision: 'DENY',
+          reason: 'PSP_UNCONFIGURED_503',
+        });
+        setPosBanner({
+          tone: 'warning',
+          text: t(locale, 'pspBlockedLabel'),
+        });
+        return;
+      }
+      if (vals.cashTendered && Number(vals.cashTendered) < trip.fareXaf) {
+        setPosBanner({
+          tone: 'danger',
+          text: `Cash tendered (${formatXaf(Number(vals.cashTendered), locale)}) is below fare (${formatXaf(trip.fareXaf, locale)}).`,
+        });
+        return;
+      }
+
+      const idem = createIdempotencyKey('POS');
+      if (backendStatus === 'JAVA_CONNECTED') {
+        const apiRes = await issueCashTicketApi(`${trip.id}-${vals.seat}`, isOffline, idem);
+        if (!apiRes.ok || !apiRes.data) {
+          setPosBanner({
+            tone: 'danger',
+            text: apiRes.problem?.detail || 'Ticket issuance could not be completed.',
+          });
+          return;
+        }
+        setIssuedPnr({ pnr: apiRes.data.ticketNo, duplicate: apiRes.data.duplicate });
+        onRecordAudit({
+          eventKey: `AUD-${Date.now().toString().slice(-5)}`,
+          actor: `${roleCode.toLowerCase()}.pos`,
+          role: roleCode,
+          command: apiRes.data.duplicate ? 'ticketing.m08-p02.reprint' : 'ticketing.m08-p01.issue-cash',
           decision: 'ALLOW',
-          reason: 'INTENT_SUBMITTED',
+          reason: `${apiRes.data.ticketNo}_SEAT_${vals.seat}`,
         });
         setPosBanner({
           tone: 'success',
-          text: `${tenderMethod === 'MOMO_MTN' ? 'MTN MoMo' : 'Orange Money'} payment request sent to customer phone.`,
+          text: apiRes.data.duplicate
+            ? `Duplicate receipt generated for ${apiRes.data.ticketNo}.`
+            : `Issued ticket ${apiRes.data.ticketNo} for seat ${vals.seat} (${formatXaf(trip.fareXaf, locale)}).`,
         });
         return;
       }
 
+      const nextPnr = issuedPnr ? issuedPnr.pnr : `POS-${idem.slice(-5)}-CM`;
+      const isDup = Boolean(issuedPnr);
+      setIssuedPnr({ pnr: nextPnr, duplicate: isDup });
       onRecordAudit({
         eventKey: `AUD-${Date.now().toString().slice(-5)}`,
         actor: `${roleCode.toLowerCase()}.pos`,
         role: roleCode,
-        command: `pos.payment.initiate.${tenderMethod.toLowerCase()}`,
-        decision: 'DENY',
-        reason: 'PSP_UNCONFIGURED_503',
-      });
-      setPosBanner({
-        tone: 'warning',
-        text: t(locale, 'pspBlockedLabel'),
-      });
-      return;
-    }
-    if (cashTendered && Number(cashTendered) < trip.fareXaf) {
-      setPosBanner({
-        tone: 'danger',
-        text: `Cash tendered (${formatXaf(Number(cashTendered), locale)}) is below fare (${formatXaf(trip.fareXaf, locale)}).`,
-      });
-      return;
-    }
-
-    const idem = createIdempotencyKey('POS');
-    if (backendStatus === 'JAVA_CONNECTED') {
-      const apiRes = await issueCashTicketApi(`${trip.id}-${selectedSeat}`, isOffline, idem);
-      if (!apiRes.ok || !apiRes.data) {
-        setPosBanner({
-          tone: 'danger',
-          text: apiRes.problem?.detail || 'Ticket issuance could not be completed.',
-        });
-        return;
-      }
-      setIssuedPnr({ pnr: apiRes.data.ticketNo, duplicate: apiRes.data.duplicate });
-      onRecordAudit({
-        eventKey: `AUD-${Date.now().toString().slice(-5)}`,
-        actor: `${roleCode.toLowerCase()}.pos`,
-        role: roleCode,
-        command: apiRes.data.duplicate ? 'ticketing.m08-p02.reprint' : 'ticketing.m08-p01.issue-cash',
+        command: isDup ? 'ticketing.m08-p02.reprint' : 'ticketing.m08-p01.issue-cash',
         decision: 'ALLOW',
-        reason: `${apiRes.data.ticketNo}_SEAT_${selectedSeat}`,
+        reason: `${nextPnr}_SEAT_${vals.seat}`,
       });
       setPosBanner({
         tone: 'success',
-        text: apiRes.data.duplicate
-          ? `Duplicate receipt generated for ${apiRes.data.ticketNo}.`
-          : `Issued ticket ${apiRes.data.ticketNo} for seat ${selectedSeat} (${formatXaf(trip.fareXaf, locale)}).`,
+        text: isDup
+          ? `Duplicate receipt generated for ${nextPnr}.`
+          : `Issued ticket ${nextPnr} for seat ${vals.seat} (${formatXaf(trip.fareXaf, locale)}).`,
       });
-      return;
-    }
-
-    const nextPnr = issuedPnr ? issuedPnr.pnr : `POS-${idem.slice(-5)}-CM`;
-    const isDup = Boolean(issuedPnr);
-    setIssuedPnr({ pnr: nextPnr, duplicate: isDup });
-    onRecordAudit({
-      eventKey: `AUD-${Date.now().toString().slice(-5)}`,
-      actor: `${roleCode.toLowerCase()}.pos`,
-      role: roleCode,
-      command: isDup ? 'ticketing.m08-p02.reprint' : 'ticketing.m08-p01.issue-cash',
-      decision: 'ALLOW',
-      reason: `${nextPnr}_SEAT_${selectedSeat}`,
-    });
-    setPosBanner({
-      tone: 'success',
-      text: isDup
-        ? `Duplicate receipt generated for ${nextPnr}.`
-        : `Issued ticket ${nextPnr} for seat ${selectedSeat} (${formatXaf(trip.fareXaf, locale)}).`,
-    });
+    }, e);
   };
 
   const handleParcelSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!senderName.trim() || !recipientName.trim()) {
-      setPosBanner({ tone: 'danger', text: 'Sender and recipient names are required.' });
-      return;
-    }
-    const wb = `WB-${branchId.slice(0, 3)}-${Date.now().toString().slice(-5)}`;
-    if (backendStatus === 'JAVA_CONNECTED') {
-      const apiRes = await executeModuleCommandApi(
-        'M16',
-        'parcels.m16-p01.create-waybill',
-        {
-          waybillNo: wb,
-          senderName,
-          recipientName,
-          destination: parcelDestCity,
-          weightKg: Number(parcelWeightKg || 0),
-          feeXaf: parcelQuoteXaf,
-          branchId,
-        },
-        isOffline
-      );
-      if (!apiRes.ok) {
-        setPosBanner({
-          tone: 'danger',
-          text: apiRes.problem?.detail || 'Waybill could not be saved.',
-        });
+    await parcelForm.handleSubmit(async (vals) => {
+      if (!vals.senderName.trim() || !vals.recipientName.trim()) {
+        setPosBanner({ tone: 'danger', text: 'Sender and recipient names are required.' });
         return;
       }
-    }
-    onRecordAudit({
-      eventKey: `AUD-${Date.now().toString().slice(-5)}`,
-      actor: `${roleCode.toLowerCase()}.pos`,
-      role: roleCode,
-      command: 'parcels.m16-p01.create-waybill',
-      decision: 'ALLOW',
-      reason: `${wb}_${parcelDestCity}`,
-    });
-    setIssuedWaybill({
-      wb,
-      sender: senderName,
-      recipient: recipientName,
-      dest: parcelDestCity,
-      fee: parcelQuoteXaf,
-    });
-    setPosBanner({
-      tone: 'success',
-      text: `Waybill ${wb} recorded (${parcelWeightKg} kg to ${parcelDestCity}) · ${formatXaf(parcelQuoteXaf, locale)}.`,
-    });
-    setSenderName('');
-    setRecipientName('');
+      const quoteXaf = Math.max(1500, Math.round(1000 + Number(vals.weightKg || 0) * 250));
+      const wb = `WB-${branchId.slice(0, 3)}-${Date.now().toString().slice(-5)}`;
+      if (backendStatus === 'JAVA_CONNECTED') {
+        const apiRes = await executeModuleCommandApi(
+          'M16',
+          'parcels.m16-p01.create-waybill',
+          {
+            waybillNo: wb,
+            senderName: vals.senderName,
+            recipientName: vals.recipientName,
+            destination: vals.destCity,
+            weightKg: Number(vals.weightKg || 0),
+            feeXaf: quoteXaf,
+            branchId,
+          },
+          isOffline
+        );
+        if (!apiRes.ok) {
+          setPosBanner({
+            tone: 'danger',
+            text: apiRes.problem?.detail || 'Waybill could not be saved.',
+          });
+          return;
+        }
+      }
+      onRecordAudit({
+        eventKey: `AUD-${Date.now().toString().slice(-5)}`,
+        actor: `${roleCode.toLowerCase()}.pos`,
+        role: roleCode,
+        command: 'parcels.m16-p01.create-waybill',
+        decision: 'ALLOW',
+        reason: `${wb}_${vals.destCity}`,
+      });
+      setIssuedWaybill({
+        wb,
+        sender: vals.senderName,
+        recipient: vals.recipientName,
+        dest: vals.destCity,
+        fee: quoteXaf,
+      });
+      setPosBanner({
+        tone: 'success',
+        text: `Waybill ${wb} recorded (${vals.weightKg} kg to ${vals.destCity}) · ${formatXaf(quoteXaf, locale)}.`,
+      });
+      parcelForm.resetForm();
+    }, e);
   };
 
   return (
@@ -350,7 +413,7 @@ export const AgencyPosSurface: React.FC<{
                     key={tr.id}
                     type="button"
                     onClick={() => {
-                      setSelectedTripId(tr.id);
+                      ticketingForm.setField('tripId', tr.id);
                       setIssuedPnr(null);
                     }}
                     className={`p-3.5 text-left border rounded-[6px] text-sm space-y-1 ${
@@ -373,7 +436,7 @@ export const AgencyPosSurface: React.FC<{
                 blockedSeats={trip.blockedSeats}
                 selectedSeat={selectedSeat}
                 onSelectSeat={(s) => {
-                  setSelectedSeat(s);
+                  ticketingForm.setField('seat', s);
                   setIssuedPnr(null);
                 }}
               />
@@ -382,14 +445,20 @@ export const AgencyPosSurface: React.FC<{
 
           <div className="lg:col-span-5 space-y-4">
             <form onSubmit={handleIssue} className="erp-panel p-5 space-y-4 text-sm">
-              <h2 className="text-base font-bold text-[#172B3A]">2. Passenger & Payment</h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-bold text-[#172B3A]">2. Passenger & Payment</h2>
+                <AutoSaveStatusIndicator
+                  status={ticketingForm.autoSaveStatus}
+                  label={ticketingForm.autoSaveLabel}
+                />
+              </div>
               <div>
                 <label htmlFor="pos-pax-name" className="block font-semibold mb-1">Passenger Full Name *</label>
                 <input
                   id="pos-pax-name"
                   type="text"
                   value={paxName}
-                  onChange={(e) => setPaxName(e.target.value)}
+                  onChange={(e) => ticketingForm.setField('paxName', e.target.value)}
                   className="erp-input w-full"
                 />
               </div>
@@ -399,7 +468,7 @@ export const AgencyPosSurface: React.FC<{
                   id="pos-pax-phone"
                   type="tel"
                   value={paxPhone}
-                  onChange={(e) => setPaxPhone(e.target.value)}
+                  onChange={(e) => ticketingForm.setField('paxPhone', e.target.value)}
                   placeholder="+237 6..."
                   className="erp-input w-full"
                 />
@@ -415,7 +484,7 @@ export const AgencyPosSurface: React.FC<{
                     <button
                       key={code}
                       type="button"
-                      onClick={() => setTenderMethod(code)}
+                      onClick={() => ticketingForm.setField('tenderMethod', code)}
                       className={`min-h-[46px] px-2 border rounded-[6px] font-semibold text-xs inline-flex items-center justify-center gap-1.5 ${
                         tenderMethod === code ? 'bg-[#17446B] text-white border-[#17446B]' : 'bg-white border-[#D6DFE7]'
                       }`}
@@ -434,7 +503,7 @@ export const AgencyPosSurface: React.FC<{
                       id="pos-cash-tendered"
                       type="number"
                       value={cashTendered}
-                      onChange={(e) => setCashTendered(e.target.value)}
+                      onChange={(e) => ticketingForm.setField('cashTendered', e.target.value)}
                       placeholder={String(trip.fareXaf)}
                       className="erp-input w-full tabular-nums"
                     />
@@ -450,7 +519,11 @@ export const AgencyPosSurface: React.FC<{
                   <div className="text-[#465A69] text-xs">Total Fare</div>
                   <div className="text-xl font-bold tabular-nums">{formatXaf(trip.fareXaf, locale)}</div>
                 </div>
-                <button type="submit" className="erp-btn-primary inline-flex items-center gap-2">
+                <button
+                  type="submit"
+                  disabled={ticketingForm.isSubmitting}
+                  className="erp-btn-primary inline-flex items-center gap-2"
+                >
                   <Printer className="w-4 h-4" aria-hidden="true" />
                   <span>Collect & Print</span>
                 </button>
@@ -479,7 +552,13 @@ export const AgencyPosSurface: React.FC<{
       {posTab === 'PARCELS' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <form onSubmit={handleParcelSubmit} className="lg:col-span-7 erp-panel p-5 space-y-4 text-sm">
-            <h2 className="text-base font-bold text-[#172B3A]">Parcel Intake & Waybill Issue</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-[#172B3A]">Parcel Intake & Waybill Issue</h2>
+              <AutoSaveStatusIndicator
+                status={parcelForm.autoSaveStatus}
+                label={parcelForm.autoSaveLabel}
+              />
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label htmlFor="pos-sender" className="block font-semibold mb-1">Sender Full Name *</label>
@@ -487,7 +566,7 @@ export const AgencyPosSurface: React.FC<{
                   id="pos-sender"
                   type="text"
                   value={senderName}
-                  onChange={(e) => setSenderName(e.target.value)}
+                  onChange={(e) => parcelForm.setField('senderName', e.target.value)}
                   className="erp-input w-full"
                 />
               </div>
@@ -497,7 +576,7 @@ export const AgencyPosSurface: React.FC<{
                   id="pos-recipient"
                   type="text"
                   value={recipientName}
-                  onChange={(e) => setRecipientName(e.target.value)}
+                  onChange={(e) => parcelForm.setField('recipientName', e.target.value)}
                   className="erp-input w-full"
                 />
               </div>
@@ -506,7 +585,7 @@ export const AgencyPosSurface: React.FC<{
                 <select
                   id="pos-dest-city"
                   value={parcelDestCity}
-                  onChange={(e) => setParcelDestCity(e.target.value)}
+                  onChange={(e) => parcelForm.setField('destCity', e.target.value)}
                   className="erp-input w-full"
                 >
                   {SYNTHETIC_BRANCHES.map((b) => (
@@ -521,7 +600,7 @@ export const AgencyPosSurface: React.FC<{
                   type="number"
                   min="1"
                   value={parcelWeightKg}
-                  onChange={(e) => setParcelWeightKg(e.target.value)}
+                  onChange={(e) => parcelForm.setField('weightKg', e.target.value)}
                   className="erp-input w-full tabular-nums"
                 />
               </div>
@@ -531,7 +610,11 @@ export const AgencyPosSurface: React.FC<{
                 <div className="text-[#465A69] text-xs">Calculated Fee</div>
                 <div className="text-lg font-bold tabular-nums">{formatXaf(parcelQuoteXaf, locale)}</div>
               </div>
-              <button type="submit" className="erp-btn-primary inline-flex items-center gap-2">
+              <button
+                type="submit"
+                disabled={parcelForm.isSubmitting}
+                className="erp-btn-primary inline-flex items-center gap-2"
+              >
                 <Package className="w-4 h-4" aria-hidden="true" />
                 <span>Issue Waybill & Collect</span>
               </button>
@@ -570,9 +653,15 @@ export const AgencyPosSurface: React.FC<{
 
       {posTab === 'SHIFT_CLOSE' && (
         <div className="erp-panel p-5 space-y-4 max-w-2xl text-sm">
-          <h2 className="text-base font-bold text-[#172B3A]">
-            Shift Cash Drawer Count
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-bold text-[#172B3A]">
+              Shift Cash Drawer Count
+            </h2>
+            <AutoSaveStatusIndicator
+              status={shiftCloseForm.autoSaveStatus}
+              label={shiftCloseForm.autoSaveLabel}
+            />
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label htmlFor="pos-blind-count" className="block font-semibold mb-1">Cash Counted in Drawer (XAF) *</label>
@@ -580,7 +669,7 @@ export const AgencyPosSurface: React.FC<{
                 id="pos-blind-count"
                 type="number"
                 value={blindCashCount}
-                onChange={(e) => setBlindCashCount(e.target.value)}
+                onChange={(e) => shiftCloseForm.setField('blindCashCount', e.target.value)}
                 className="erp-input w-full tabular-nums"
                 placeholder="Enter exact drawer cash..."
               />
@@ -599,34 +688,36 @@ export const AgencyPosSurface: React.FC<{
           </div>
           <button
             type="button"
-            disabled={!blindCashCount || isOffline}
-            onClick={async () => {
-              if (backendStatus === 'JAVA_CONNECTED') {
-                const res = await submitBlindCashCountApi(
-                  'SHIFT-2026-1203-01',
-                  Number(blindCashCount),
-                  isOffline
-                );
-                if (!res.ok) {
-                  setPosBanner({
-                    tone: 'danger',
-                    text: res.problem?.detail || 'Shift cash count could not be submitted.',
-                  });
-                  return;
+            disabled={!blindCashCount || isOffline || shiftCloseForm.isSubmitting}
+            onClick={() => {
+              void shiftCloseForm.handleSubmit(async (vals) => {
+                if (backendStatus === 'JAVA_CONNECTED') {
+                  const res = await submitBlindCashCountApi(
+                    'SHIFT-2026-1203-01',
+                    Number(vals.blindCashCount),
+                    isOffline
+                  );
+                  if (!res.ok) {
+                    setPosBanner({
+                      tone: 'danger',
+                      text: res.problem?.detail || 'Shift cash count could not be submitted.',
+                    });
+                    return;
+                  }
                 }
-              }
-              setShiftClosed(true);
-              onRecordAudit({
-                eventKey: `AUD-${Date.now().toString().slice(-5)}`,
-                actor: `${roleCode.toLowerCase()}.pos`,
-                role: roleCode,
-                command: 'cash.m33-p03.submit-blind-count',
-                decision: 'ALLOW',
-                reason: `COUNTED_${blindCashCount}_XAF`,
-              });
-              setPosBanner({
-                tone: 'success',
-                text: `Shift count submitted (${formatXaf(Number(blindCashCount), locale)}). Branch Manager review required for reconciliation.`,
+                setShiftClosed(true);
+                onRecordAudit({
+                  eventKey: `AUD-${Date.now().toString().slice(-5)}`,
+                  actor: `${roleCode.toLowerCase()}.pos`,
+                  role: roleCode,
+                  command: 'cash.m33-p03.submit-blind-count',
+                  decision: 'ALLOW',
+                  reason: `COUNTED_${vals.blindCashCount}_XAF`,
+                });
+                setPosBanner({
+                  tone: 'success',
+                  text: `Shift count submitted (${formatXaf(Number(vals.blindCashCount), locale)}). Branch Manager review required for reconciliation.`,
+                });
               });
             }}
             className="erp-btn-primary inline-flex items-center gap-2"
@@ -643,23 +734,33 @@ export const AgencyPosSurface: React.FC<{
 export const PublicWebAndCustomerSurface: React.FC<{
   mode: 'PUBLIC-WEB' | 'CUSTOMER-PWA';
   locale: LocaleCode;
+  isOffline?: boolean;
   backendStatus?: BackendConnectionStatus;
   letterhead?: AgencyLetterheadConfig;
+  formDrafts?: Record<string, Record<string, string>>;
+  onSaveDraft?: (draftKey: string, values: Record<string, string>) => void;
   initialVerifyRef?: string;
   initialVerifyType?: string;
   activeAccountRoute?: string;
   onChangeAccountRoute?: (route: string) => void;
+  activePublicRoute?: string;
+  onChangePublicRoute?: (route: string) => void;
   onOpenClientAccount?: () => void;
   onRecordAudit: AuditRecorder;
 }> = ({
   mode,
   locale,
+  isOffline = false,
   backendStatus = 'UNAVAILABLE_IN_PREVIEW',
   letterhead,
+  formDrafts,
+  onSaveDraft,
   initialVerifyRef,
   initialVerifyType,
   activeAccountRoute,
   onChangeAccountRoute,
+  activePublicRoute,
+  onChangePublicRoute,
   onOpenClientAccount,
   onRecordAudit,
 }) => {
@@ -667,11 +768,18 @@ export const PublicWebAndCustomerSurface: React.FC<{
   const [internalRoute, setInternalRoute] = useState<string>(
     initialVerifyRef ? '/tickets/verify' : (pages[0]?.route || '/')
   );
-  const selectedRoute = mode === 'CUSTOMER-PWA' && activeAccountRoute ? activeAccountRoute : internalRoute;
+  const selectedRoute =
+    mode === 'CUSTOMER-PWA' && activeAccountRoute
+      ? activeAccountRoute
+      : mode === 'PUBLIC-WEB' && activePublicRoute
+        ? activePublicRoute
+        : internalRoute;
   const navigateSurfaceRoute = (nextRoute: string) => {
     setInternalRoute(nextRoute);
     if (mode === 'CUSTOMER-PWA' && onChangeAccountRoute) {
       onChangeAccountRoute(nextRoute);
+    } else if (mode === 'PUBLIC-WEB' && onChangePublicRoute) {
+      onChangePublicRoute(nextRoute);
     }
   };
 
@@ -688,16 +796,64 @@ export const PublicWebAndCustomerSurface: React.FC<{
   const [ticketVerifyInput, setTicketVerifyInput] = useState(initialVerifyRef || 'TRP-1042-CM');
   const [verifyDocTypeHint, setVerifyDocTypeHint] = useState(initialVerifyType || 'OFFICIAL_DOCUMENT');
   const [surfaceFeedback, setSurfaceFeedback] = useState<{ tone: 'info' | 'warning' | 'success'; text: string } | null>(null);
-  const [supportMessage, setSupportMessage] = useState('');
-  const [profileName, setProfileName] = useState('Hervé Mballa');
-  const [profileEmail, setProfileEmail] = useState('herve.mballa@camtransport.cm');
-  const [profilePhone, setProfilePhone] = useState('+237 677 88 99 10');
 
-  // Public portal seat booking popup state (with live session auto-save)
+  // Public portal seat booking popup state (unified auto-save hook)
   const [bookingTripId, setBookingTripId] = useState<string | null>(null);
-  const [bookingSeat, setBookingSeat] = useState('05B');
-  const [bookingPaxName, setBookingPaxName] = useState('');
-  const [bookingPaxPhone, setBookingPaxPhone] = useState('');
+  const bookingDraftKey = `PUBLIC_BOOKING_${bookingTripId || 'IDLE'}`;
+  const bookingForm = useAutoSaveForm({
+    formKey: bookingDraftKey,
+    initialValues: {
+      seat: '05B',
+      paxName: '',
+      paxPhone: '',
+    },
+    persistedValues: formDrafts?.[bookingDraftKey],
+    moduleId: 'M07',
+    roleCode: mode === 'PUBLIC-WEB' ? 'PUBLIC' : 'CUSTOMER',
+    isOffline,
+    backendStatus,
+    enabled: Boolean(bookingTripId),
+    onSyncDraft: onSaveDraft,
+  });
+
+  const profileForm = useAutoSaveForm({
+    formKey: 'CUSTOMER_PROFILE',
+    initialValues: {
+      name: 'Hervé Mballa',
+      email: 'herve.mballa@camtransport.cm',
+      phone: '+237 677 88 99 10',
+    },
+    persistedValues: formDrafts?.CUSTOMER_PROFILE,
+    moduleId: 'M12',
+    roleCode: mode === 'PUBLIC-WEB' ? 'PUBLIC' : 'CUSTOMER',
+    isOffline,
+    backendStatus,
+    onSyncDraft: onSaveDraft,
+    validate: (vals) => {
+      const errs: Partial<Record<keyof typeof vals, string>> = {};
+      if (!vals.name.trim()) errs.name = 'Full name is required.';
+      if (!vals.phone.trim()) errs.phone = 'Mobile phone is required.';
+      return errs;
+    },
+  });
+
+  const supportDraftKey = `SUPPORT_INQUIRY_${mode}`;
+  const supportForm = useAutoSaveForm({
+    formKey: supportDraftKey,
+    initialValues: {
+      message: '',
+    },
+    persistedValues: formDrafts?.[supportDraftKey],
+    moduleId: 'M41',
+    roleCode: mode === 'PUBLIC-WEB' ? 'PUBLIC' : 'CUSTOMER',
+    isOffline,
+    backendStatus,
+    onSyncDraft: onSaveDraft,
+  });
+
+  const bookingSeat = bookingForm.values.seat;
+  const bookingPaxName = bookingForm.values.paxName;
+  const bookingPaxPhone = bookingForm.values.paxPhone;
 
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [cabinImgFailed, setCabinImgFailed] = useState(false);
@@ -1279,30 +1435,63 @@ export const PublicWebAndCustomerSurface: React.FC<{
         </div>
       ) : selectedRoute === '/account/profile' ? (
         <div className="erp-panel p-5 space-y-4 text-sm max-w-2xl">
-          <h2 className="text-lg font-bold text-[#172B3A] inline-flex items-center gap-2">
-            <UserCheck className="w-5 h-5 text-[#17446B]" aria-hidden="true" />
-            <span>Profile & Privacy Preferences</span>
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-lg font-bold text-[#172B3A] inline-flex items-center gap-2">
+              <UserCheck className="w-5 h-5 text-[#17446B]" aria-hidden="true" />
+              <span>Profile & Privacy Preferences</span>
+            </h2>
+            <AutoSaveStatusIndicator
+              status={profileForm.autoSaveStatus}
+              label={profileForm.autoSaveLabel}
+            />
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label htmlFor="cli-prof-name" className="block font-semibold mb-1">Full Name</label>
-              <input id="cli-prof-name" type="text" value={profileName} onChange={(e) => setProfileName(e.target.value)} className="erp-input w-full" />
+              <label htmlFor="cli-prof-name" className="block font-semibold mb-1">Full Name *</label>
+              <input
+                id="cli-prof-name"
+                type="text"
+                value={profileForm.values.name}
+                onChange={(e) => profileForm.setField('name', e.target.value)}
+                className="erp-input w-full"
+              />
+              {profileForm.errors.name && (
+                <p className="text-xs font-semibold text-[#A12222] mt-1">{profileForm.errors.name}</p>
+              )}
             </div>
             <div>
-              <label htmlFor="cli-prof-phone" className="block font-semibold mb-1">Verified Mobile</label>
-              <input id="cli-prof-phone" type="tel" value={profilePhone} onChange={(e) => setProfilePhone(e.target.value)} className="erp-input w-full tabular-nums" />
+              <label htmlFor="cli-prof-phone" className="block font-semibold mb-1">Verified Mobile *</label>
+              <input
+                id="cli-prof-phone"
+                type="tel"
+                value={profileForm.values.phone}
+                onChange={(e) => profileForm.setField('phone', e.target.value)}
+                className="erp-input w-full tabular-nums"
+              />
+              {profileForm.errors.phone && (
+                <p className="text-xs font-semibold text-[#A12222] mt-1">{profileForm.errors.phone}</p>
+              )}
             </div>
             <div className="sm:col-span-2">
               <label htmlFor="cli-prof-email" className="block font-semibold mb-1">Email Address</label>
-              <input id="cli-prof-email" type="email" value={profileEmail} onChange={(e) => setProfileEmail(e.target.value)} className="erp-input w-full" />
+              <input
+                id="cli-prof-email"
+                type="email"
+                value={profileForm.values.email}
+                onChange={(e) => profileForm.setField('email', e.target.value)}
+                className="erp-input w-full"
+              />
             </div>
           </div>
           <button
             type="button"
+            disabled={profileForm.isSubmitting}
             onClick={() =>
-              setSurfaceFeedback({
-                tone: 'success',
-                text: 'Client profile and notification preferences updated.',
+              void profileForm.handleSubmit(() => {
+                setSurfaceFeedback({
+                  tone: 'success',
+                  text: 'Client profile and notification preferences updated.',
+                });
               })
             }
             className="erp-btn-primary inline-flex items-center gap-2"
@@ -1361,43 +1550,51 @@ export const PublicWebAndCustomerSurface: React.FC<{
         </div>
       ) : selectedRoute === '/account/support' || selectedRoute === '/support' ? (
         <div className="erp-panel p-5 space-y-3 text-sm max-w-xl">
-          <h2 className="text-lg font-bold text-[#172B3A]">Customer Support</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-lg font-bold text-[#172B3A]">Customer Support</h2>
+            <AutoSaveStatusIndicator
+              status={supportForm.autoSaveStatus}
+              label={supportForm.autoSaveLabel}
+            />
+          </div>
           <textarea
             rows={3}
-            value={supportMessage}
-            onChange={(e) => setSupportMessage(e.target.value)}
+            value={supportForm.values.message}
+            onChange={(e) => supportForm.setField('message', e.target.value)}
             placeholder="Describe your ticket, parcel, or refund question..."
             className="erp-input w-full"
           />
           <button
             type="button"
-            disabled={!supportMessage.trim()}
-            onClick={async () => {
-              if (backendStatus === 'JAVA_CONNECTED') {
-                const res = await executeModuleCommandApi(
-                  'M20',
-                  'crm.m20-p03.create-case',
-                  { message: supportMessage, route: selectedRoute },
-                  false
-                );
-                if (!res.ok) {
-                  setSurfaceFeedback({
-                    tone: 'warning',
-                    text: res.problem?.detail || 'Support inquiry could not be submitted.',
-                  });
-                  return;
+            disabled={!supportForm.values.message.trim() || supportForm.isSubmitting}
+            onClick={() => {
+              void supportForm.handleSubmit(async (vals) => {
+                if (backendStatus === 'JAVA_CONNECTED') {
+                  const res = await executeModuleCommandApi(
+                    'M20',
+                    'crm.m20-p03.create-case',
+                    { message: vals.message, route: selectedRoute },
+                    false
+                  );
+                  if (!res.ok) {
+                    setSurfaceFeedback({
+                      tone: 'warning',
+                      text: res.problem?.detail || 'Support inquiry could not be submitted.',
+                    });
+                    return;
+                  }
                 }
-              }
-              onRecordAudit({
-                eventKey: `AUD-${Date.now().toString().slice(-5)}`,
-                actor: mode === 'PUBLIC-WEB' ? 'guest.public' : 'customer.pwa',
-                role: mode === 'PUBLIC-WEB' ? 'PUBLIC' : 'CUSTOMER',
-                command: 'support.case.submit',
-                decision: 'ALLOW',
-                reason: 'CASE_OPENED',
+                onRecordAudit({
+                  eventKey: `AUD-${Date.now().toString().slice(-5)}`,
+                  actor: mode === 'PUBLIC-WEB' ? 'guest.public' : 'customer.pwa',
+                  role: mode === 'PUBLIC-WEB' ? 'PUBLIC' : 'CUSTOMER',
+                  command: 'support.case.submit',
+                  decision: 'ALLOW',
+                  reason: 'CASE_OPENED',
+                });
+                setSurfaceFeedback({ tone: 'success', text: 'Your support inquiry has been received by our customer care team.' });
+                supportForm.resetForm();
               });
-              setSurfaceFeedback({ tone: 'success', text: 'Your support inquiry has been received by our customer care team.' });
-              setSupportMessage('');
             }}
             className="erp-btn-primary inline-flex items-center gap-2"
           >
@@ -1646,15 +1843,19 @@ export const PublicWebAndCustomerSurface: React.FC<{
         open={Boolean(activeBookingTrip)}
         title={activeBookingTrip ? `Select Seat — ${activeBookingTrip.originCity} → ${activeBookingTrip.destCity}` : ''}
         locale={locale}
-        autoSaveLabel={bookingPaxName ? 'Auto-saved' : undefined}
+        autoSaveStatus={bookingForm.autoSaveStatus}
+        autoSaveLabel={bookingForm.autoSaveLabel}
+        isSubmitting={bookingForm.isSubmitting}
         onClose={() => setBookingTripId(null)}
-        onSubmit={() => {
-          navigateSurfaceRoute('/checkout');
-          setSurfaceFeedback({
-            tone: 'info',
-            text: `Seat ${bookingSeat} reserved. Complete payment below.`,
-          });
-        }}
+        onSubmit={() =>
+          bookingForm.handleSubmit(() => {
+            navigateSurfaceRoute('/checkout');
+            setSurfaceFeedback({
+              tone: 'info',
+              text: `Seat ${bookingSeat} reserved. Complete payment below.`,
+            });
+          })
+        }
         submitLabel="Proceed to Mobile Checkout"
       >
         {activeBookingTrip && (
@@ -1665,7 +1866,7 @@ export const PublicWebAndCustomerSurface: React.FC<{
               heldSeats={activeBookingTrip.heldSeats}
               blockedSeats={activeBookingTrip.blockedSeats}
               selectedSeat={bookingSeat}
-              onSelectSeat={setBookingSeat}
+              onSelectSeat={(seat) => bookingForm.setField('seat', seat)}
             />
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[#EDF2F6]">
               <div>
@@ -1674,7 +1875,7 @@ export const PublicWebAndCustomerSurface: React.FC<{
                   id="pub-book-name"
                   type="text"
                   value={bookingPaxName}
-                  onChange={(e) => setBookingPaxName(e.target.value)}
+                  onChange={(e) => bookingForm.setField('paxName', e.target.value)}
                   placeholder="Enter full name..."
                   className="erp-input w-full"
                 />
@@ -1685,7 +1886,7 @@ export const PublicWebAndCustomerSurface: React.FC<{
                   id="pub-book-phone"
                   type="tel"
                   value={bookingPaxPhone}
-                  onChange={(e) => setBookingPaxPhone(e.target.value)}
+                  onChange={(e) => bookingForm.setField('paxPhone', e.target.value)}
                   placeholder="+237 6..."
                   className="erp-input w-full tabular-nums"
                 />
@@ -1951,21 +2152,64 @@ export const FieldRoleSurface: React.FC<{
   surface: 'CREW-WORKSPACE' | 'LOGISTICS-WORKSPACE' | 'WORKSHOP-WORKSPACE' | 'EMPLOYEE-SELF-SERVICE';
   locale: LocaleCode;
   roleCode: string;
+  isOffline?: boolean;
   backendStatus?: BackendConnectionStatus;
+  formDrafts?: Record<string, Record<string, string>>;
+  onSaveDraft?: (draftKey: string, values: Record<string, string>) => void;
   onOpenDocument?: (doc: DocumentTemplatePayload) => void;
   onRecordAudit: AuditRecorder;
 }> = ({
   surface,
   locale,
   roleCode,
+  isOffline = false,
   backendStatus = 'UNAVAILABLE_IN_PREVIEW',
+  formDrafts,
+  onSaveDraft,
   onOpenDocument,
   onRecordAudit,
 }) => {
-  const [scanInput, setScanInput] = useState('WB-YAO-88412');
-  const [parcelStatus, setParcelStatus] = useState<'WAREHOUSE_STAGED' | 'IN_TRANSIT' | 'READY_FOR_PICKUP' | 'DELIVERED'>('IN_TRANSIT');
-  const [leaveDays, setLeaveDays] = useState('3');
   const [confirmBanner, setConfirmBanner] = useState<{ tone: 'success' | 'danger'; text: string } | null>(null);
+
+  const crewScanForm = useAutoSaveForm({
+    formKey: 'FIELD_CREW_SCAN',
+    initialValues: {
+      scanInput: 'WB-YAO-88412',
+    },
+    persistedValues: formDrafts?.FIELD_CREW_SCAN,
+    moduleId: 'M08',
+    roleCode,
+    isOffline,
+    backendStatus,
+    onSyncDraft: onSaveDraft,
+  });
+
+  const logisticsForm = useAutoSaveForm({
+    formKey: 'FIELD_LOGISTICS_CUSTODY',
+    initialValues: {
+      waybillRef: 'WB-YAO-88412',
+      parcelStatus: 'IN_TRANSIT',
+    },
+    persistedValues: formDrafts?.FIELD_LOGISTICS_CUSTODY,
+    moduleId: 'M16',
+    roleCode,
+    isOffline,
+    backendStatus,
+    onSyncDraft: onSaveDraft,
+  });
+
+  const essLeaveForm = useAutoSaveForm({
+    formKey: 'FIELD_ESS_LEAVE',
+    initialValues: {
+      leaveDays: '3',
+    },
+    persistedValues: formDrafts?.FIELD_ESS_LEAVE,
+    moduleId: 'M36',
+    roleCode,
+    isOffline,
+    backendStatus,
+    onSyncDraft: onSaveDraft,
+  });
 
   const essEmployee = SYNTHETIC_EMPLOYEES[0];
   const essDetail = EMPLOYEE_360_MAP[essEmployee.code];
@@ -2062,44 +2306,53 @@ export const FieldRoleSurface: React.FC<{
           </div>
 
           <div className="erp-panel p-5 space-y-3">
-            <h2 className="text-base font-bold text-[#172B3A]">Gate Boarding Scan</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-[#172B3A]">Gate Boarding Scan</h2>
+              <AutoSaveStatusIndicator
+                status={crewScanForm.autoSaveStatus}
+                label={crewScanForm.autoSaveLabel}
+              />
+            </div>
             <div className="flex gap-2">
               <input
                 type="text"
-                value={scanInput}
-                onChange={(e) => setScanInput(e.target.value)}
+                value={crewScanForm.values.scanInput}
+                onChange={(e) => crewScanForm.setField('scanInput', e.target.value)}
                 className="erp-input flex-1 tabular-nums"
                 aria-label="Scan boarding QR token"
               />
               <button
                 type="button"
-                onClick={async () => {
-                  if (backendStatus === 'JAVA_CONNECTED') {
-                    const res = await executeModuleCommandApi(
-                      'M08',
-                      'ticketing.m08-p04.scan-ticket',
-                      { token: scanInput },
-                      false
-                    );
-                    if (!res.ok) {
-                      setConfirmBanner({
-                        tone: 'danger',
-                        text: res.problem?.detail || 'Boarding scan rejected.',
-                      });
-                      return;
+                disabled={crewScanForm.isSubmitting}
+                onClick={() => {
+                  void crewScanForm.handleSubmit(async (vals) => {
+                    if (backendStatus === 'JAVA_CONNECTED') {
+                      const res = await executeModuleCommandApi(
+                        'M08',
+                        'ticketing.m08-p04.scan-ticket',
+                        { token: vals.scanInput },
+                        false
+                      );
+                      if (!res.ok) {
+                        setConfirmBanner({
+                          tone: 'danger',
+                          text: res.problem?.detail || 'Boarding scan rejected.',
+                        });
+                        return;
+                      }
                     }
-                  }
-                  onRecordAudit({
-                    eventKey: `AUD-${Date.now().toString().slice(-5)}`,
-                    actor: roleCode.toLowerCase(),
-                    role: roleCode,
-                    command: 'boarding.m08-p04.scan-ticket',
-                    decision: 'ALLOW',
-                    reason: `SCANNED_${scanInput}`,
-                  });
-                  setConfirmBanner({
-                    tone: 'success',
-                    text: `Verified boarding scan for ${scanInput} at ${formatDoualaDateTime(new Date().toISOString(), locale)}.`,
+                    onRecordAudit({
+                      eventKey: `AUD-${Date.now().toString().slice(-5)}`,
+                      actor: roleCode.toLowerCase(),
+                      role: roleCode,
+                      command: 'boarding.m08-p04.scan-ticket',
+                      decision: 'ALLOW',
+                      reason: `SCANNED_${vals.scanInput}`,
+                    });
+                    setConfirmBanner({
+                      tone: 'success',
+                      text: `Verified boarding scan for ${vals.scanInput} at ${formatDoualaDateTime(new Date().toISOString(), locale)}.`,
+                    });
                   });
                 }}
                 className="erp-btn-primary inline-flex items-center gap-1.5"
@@ -2114,15 +2367,21 @@ export const FieldRoleSurface: React.FC<{
 
       {surface === 'LOGISTICS-WORKSPACE' && (
         <div className="erp-panel p-5 space-y-4 text-sm max-w-2xl">
-          <h2 className="text-base font-bold text-[#172B3A]">Parcel Custody Handshake</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-bold text-[#172B3A]">Parcel Custody Handshake</h2>
+            <AutoSaveStatusIndicator
+              status={logisticsForm.autoSaveStatus}
+              label={logisticsForm.autoSaveLabel}
+            />
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label htmlFor="log-waybill" className="block font-semibold mb-1">Waybill Reference</label>
               <input
                 id="log-waybill"
                 type="text"
-                value={scanInput}
-                onChange={(e) => setScanInput(e.target.value)}
+                value={logisticsForm.values.waybillRef}
+                onChange={(e) => logisticsForm.setField('waybillRef', e.target.value)}
                 className="erp-input w-full tabular-nums"
               />
             </div>
@@ -2130,8 +2389,8 @@ export const FieldRoleSurface: React.FC<{
               <label htmlFor="log-status" className="block font-semibold mb-1">New Custody Status</label>
               <select
                 id="log-status"
-                value={parcelStatus}
-                onChange={(e) => setParcelStatus(e.target.value as typeof parcelStatus)}
+                value={logisticsForm.values.parcelStatus}
+                onChange={(e) => logisticsForm.setField('parcelStatus', e.target.value)}
                 className="erp-input w-full"
               >
                 <option value="WAREHOUSE_STAGED">Staged in Warehouse</option>
@@ -2143,28 +2402,31 @@ export const FieldRoleSurface: React.FC<{
           </div>
           <button
             type="button"
-            onClick={async () => {
-              if (backendStatus === 'JAVA_CONNECTED') {
-                const res = await transitionParcelCustodyApi(scanInput, parcelStatus, false);
-                if (!res.ok) {
-                  setConfirmBanner({
-                    tone: 'danger',
-                    text: res.problem?.detail || 'Custody update rejected.',
-                  });
-                  return;
+            disabled={logisticsForm.isSubmitting}
+            onClick={() => {
+              void logisticsForm.handleSubmit(async (vals) => {
+                if (backendStatus === 'JAVA_CONNECTED') {
+                  const res = await transitionParcelCustodyApi(vals.waybillRef, vals.parcelStatus, false);
+                  if (!res.ok) {
+                    setConfirmBanner({
+                      tone: 'danger',
+                      text: res.problem?.detail || 'Custody update rejected.',
+                    });
+                    return;
+                  }
                 }
-              }
-              onRecordAudit({
-                eventKey: `AUD-${Date.now().toString().slice(-5)}`,
-                actor: roleCode.toLowerCase(),
-                role: roleCode,
-                command: 'parcels.m16-p03.scan-transfer',
-                decision: 'ALLOW',
-                reason: `${scanInput}_TO_${parcelStatus}`,
-              });
-              setConfirmBanner({
-                tone: 'success',
-                text: `Waybill ${scanInput} updated to ${parcelStatus.replace(/_/g, ' ')}.`,
+                onRecordAudit({
+                  eventKey: `AUD-${Date.now().toString().slice(-5)}`,
+                  actor: roleCode.toLowerCase(),
+                  role: roleCode,
+                  command: 'parcels.m16-p03.scan-transfer',
+                  decision: 'ALLOW',
+                  reason: `${vals.waybillRef}_TO_${vals.parcelStatus}`,
+                });
+                setConfirmBanner({
+                  tone: 'success',
+                  text: `Waybill ${vals.waybillRef} updated to ${vals.parcelStatus.replace(/_/g, ' ')}.`,
+                });
               });
             }}
             className="erp-btn-primary inline-flex items-center gap-2"
@@ -2225,9 +2487,15 @@ export const FieldRoleSurface: React.FC<{
       {surface === 'EMPLOYEE-SELF-SERVICE' && (
         <div className="erp-panel p-5 space-y-5 text-sm max-w-3xl">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-base font-bold text-[#172B3A]">
-              My 360° Employee Profile & Leave Request
-            </h2>
+            <div className="flex flex-wrap items-center gap-3">
+              <h2 className="text-base font-bold text-[#172B3A]">
+                My 360° Employee Profile & Leave Request
+              </h2>
+              <AutoSaveStatusIndicator
+                status={essLeaveForm.autoSaveStatus}
+                label={essLeaveForm.autoSaveLabel}
+              />
+            </div>
             {onOpenDocument && (
               <div className="flex flex-wrap gap-2">
                 <button
@@ -2268,40 +2536,43 @@ export const FieldRoleSurface: React.FC<{
                 type="number"
                 min="1"
                 max="14"
-                value={leaveDays}
-                onChange={(e) => setLeaveDays(e.target.value)}
+                value={essLeaveForm.values.leaveDays}
+                onChange={(e) => essLeaveForm.setField('leaveDays', e.target.value)}
                 className="erp-input w-36 tabular-nums"
               />
             </div>
             <button
               type="button"
-              onClick={async () => {
-                if (backendStatus === 'JAVA_CONNECTED') {
-                  const res = await executeModuleCommandApi(
-                    'M36',
-                    'ess.m36-p01.request-leave',
-                    { days: Number(leaveDays) },
-                    false
-                  );
-                  if (!res.ok) {
-                    setConfirmBanner({
-                      tone: 'danger',
-                      text: res.problem?.detail || 'Leave request rejected.',
-                    });
-                    return;
+              disabled={essLeaveForm.isSubmitting}
+              onClick={() => {
+                void essLeaveForm.handleSubmit(async (vals) => {
+                  if (backendStatus === 'JAVA_CONNECTED') {
+                    const res = await executeModuleCommandApi(
+                      'M36',
+                      'ess.m36-p01.request-leave',
+                      { days: Number(vals.leaveDays) },
+                      false
+                    );
+                    if (!res.ok) {
+                      setConfirmBanner({
+                        tone: 'danger',
+                        text: res.problem?.detail || 'Leave request rejected.',
+                      });
+                      return;
+                    }
                   }
-                }
-                onRecordAudit({
-                  eventKey: `AUD-${Date.now().toString().slice(-5)}`,
-                  actor: 'emp-0012',
-                  role: 'EMPLOYEE',
-                  command: 'ess.leave.submit',
-                  decision: 'ALLOW',
-                  reason: `LEAVE_REQUEST_${leaveDays}_DAYS`,
-                });
-                setConfirmBanner({
-                  tone: 'success',
-                  text: `Submitted ${leaveDays}-day leave request to HR Manager.`,
+                  onRecordAudit({
+                    eventKey: `AUD-${Date.now().toString().slice(-5)}`,
+                    actor: 'emp-0012',
+                    role: 'EMPLOYEE',
+                    command: 'ess.leave.submit',
+                    decision: 'ALLOW',
+                    reason: `LEAVE_REQUEST_${vals.leaveDays}_DAYS`,
+                  });
+                  setConfirmBanner({
+                    tone: 'success',
+                    text: `Submitted ${vals.leaveDays}-day leave request to HR Manager.`,
+                  });
                 });
               }}
               className="erp-btn-primary inline-flex items-center gap-2"

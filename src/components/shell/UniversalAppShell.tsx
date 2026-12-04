@@ -179,6 +179,7 @@ export const UniversalAppShell: React.FC = () => {
     initialVerifyParams
   );
   const [customerRoute, setCustomerRoute] = useState<string>('/account');
+  const [publicRoute, setPublicRoute] = useState<string>(initialVerifyParams ? '/tickets/verify' : '/');
   const [backendStatus, setBackendStatus] = useState<BackendConnectionStatus>('CHECKING');
   const [oidcNotice, setOidcNotice] = useState<{ tone: 'info' | 'warning' | 'success'; text: string } | null>(null);
   const [oidcAuthenticated, setOidcAuthenticated] = useState<boolean>(() => Boolean(getAccessToken()));
@@ -244,6 +245,15 @@ export const UniversalAppShell: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileMenuOpen(false);
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [mobileMenuOpen]);
+
+  useEffect(() => {
     if (!notificationsOpen) return;
     const handleOutside = (e: MouseEvent) => {
       if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
@@ -288,6 +298,7 @@ export const UniversalAppShell: React.FC = () => {
 
   const handleOpenVerifyQr = (docRef: string, docType: string) => {
     setVerifyLookup({ ref: docRef, type: docType });
+    setPublicRoute('/tickets/verify');
     setRoute({ kind: 'SURFACE', surface: 'PUBLIC-WEB' });
   };
 
@@ -623,6 +634,182 @@ export const UniversalAppShell: React.FC = () => {
     { id: 'EMPLOYEE-SELF-SERVICE', label: 'My Profile & Leave', Icon: UserCheck },
   ];
 
+  const publicNavItems: {
+    route: string;
+    label: string;
+    Icon: React.ComponentType<{ className?: string }>;
+    scrollTarget?: string;
+  }[] = [
+    { route: '/', label: 'Departures & Booking', Icon: Bus },
+    { route: '/', label: 'Track Parcel Waybill', Icon: Package, scrollTarget: 'public-parcel-tracker' },
+    { route: '/tickets/verify', label: 'Verify Ticket & QR', Icon: QrCode },
+    { route: '/branches', label: 'Terminals & Branches', Icon: MapPin },
+    { route: '/checkout', label: 'Mobile Money Checkout', Icon: CreditCard },
+    { route: '/support', label: 'Customer Support', Icon: Headphones },
+  ];
+
+  const mobileSurfaceDrawerContent = (
+    <div className="flex flex-col h-full erp-sidebar-blue text-white">
+      <div className="p-4 border-b border-[#245E9B] flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <div className="text-xs font-bold uppercase tracking-wide text-[#D6DFE7]">
+            {route.kind === 'SURFACE' && route.surface === 'PUBLIC-WEB'
+              ? 'Public Travel Portal'
+              : route.kind === 'SURFACE' && route.surface === 'AGENCY-POS'
+                ? 'Counter Point of Sale'
+                : 'Operational Workspace'}
+          </div>
+          <div className="text-sm font-bold text-white truncate">
+            {letterheadConfig.agencyName}
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen(false)}
+          aria-label="Close mobile menu"
+          className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-[6px] border border-[#245E9B] text-white hover:bg-[#215C91] shrink-0"
+        >
+          <X className="w-5 h-5" aria-hidden="true" />
+        </button>
+      </div>
+
+      <nav aria-label="Mobile drawer navigation" className="flex-1 overflow-y-auto p-3 space-y-5">
+        {route.kind === 'SURFACE' && route.surface === 'PUBLIC-WEB' && (
+          <div className="space-y-1">
+            <div className="px-2.5 text-xs font-bold text-[#D6DFE7] uppercase tracking-wide">
+              Portal Sections
+            </div>
+            <div className="space-y-0.5">
+              {publicNavItems.map(({ route: itemRoute, label, Icon, scrollTarget }) => {
+                const isActive = !scrollTarget && publicRoute === itemRoute;
+                return (
+                  <button
+                    key={label}
+                    type="button"
+                    onClick={() => {
+                      setPublicRoute(itemRoute);
+                      setMobileMenuOpen(false);
+                      if (scrollTarget) {
+                        setTimeout(() => {
+                          document.getElementById(scrollTarget)?.scrollIntoView({ behavior: 'smooth' });
+                        }, 60);
+                      }
+                    }}
+                    className={`w-full min-h-[44px] flex items-center gap-2.5 px-3 text-sm text-left text-white ${
+                      isActive ? 'erp-sidebar-item-active' : 'erp-sidebar-item'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0 text-white" aria-hidden="true" />
+                    <span className="truncate">{label}</span>
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => handleRoleSwitch('CUSTOMER')}
+                className="w-full min-h-[44px] flex items-center gap-2.5 px-3 text-sm text-left text-white erp-sidebar-item"
+              >
+                <UserCheck className="w-4 h-4 shrink-0 text-white" aria-hidden="true" />
+                <span className="truncate">Open Client Account</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {route.kind === 'SURFACE' &&
+          ['CREW-WORKSPACE', 'LOGISTICS-WORKSPACE', 'WORKSHOP-WORKSPACE', 'EMPLOYEE-SELF-SERVICE'].includes(
+            route.surface
+          ) && (
+            <div className="space-y-1">
+              <div className="px-2.5 text-xs font-bold text-[#D6DFE7] uppercase tracking-wide">
+                Field Modules
+              </div>
+              <div className="space-y-0.5">
+                {fieldTabs.map((tb) => {
+                  const Icon = tb.Icon;
+                  const active = route.surface === tb.id;
+                  return (
+                    <button
+                      key={tb.id}
+                      type="button"
+                      onClick={() => {
+                        setFieldSurface(tb.id);
+                        setRoute({ kind: 'SURFACE', surface: tb.id });
+                        setMobileMenuOpen(false);
+                      }}
+                      className={`w-full min-h-[44px] flex items-center gap-2.5 px-3 text-sm text-left text-white ${
+                        active ? 'erp-sidebar-item-active' : 'erp-sidebar-item'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0 text-white" aria-hidden="true" />
+                      <span className="truncate">{tb.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+        <div className="space-y-1">
+          <div className="px-2.5 text-xs font-bold text-[#D6DFE7] uppercase tracking-wide">
+            Switch Workspace
+          </div>
+          <div className="space-y-0.5">
+            {surfaceLinks.map((lnk) => {
+              const Icon = lnk.Icon;
+              return (
+                <button
+                  key={lnk.id}
+                  type="button"
+                  onClick={() => {
+                    lnk.onClick();
+                    setMobileMenuOpen(false);
+                  }}
+                  className={`w-full min-h-[44px] flex items-center gap-2.5 px-3 text-sm text-left text-white ${
+                    lnk.active ? 'erp-sidebar-item-active' : 'erp-sidebar-item'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0 text-white" aria-hidden="true" />
+                  <span className="truncate">{lnk.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="space-y-1 pt-2 border-t border-[#245E9B]">
+          <div className="px-2.5 text-xs font-bold text-[#D6DFE7] uppercase tracking-wide">
+            Tools &amp; Session
+          </div>
+          <div className="space-y-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setLetterheadModalOpen(true);
+              }}
+              className="w-full min-h-[44px] flex items-center gap-2.5 px-3 text-sm text-left text-white erp-sidebar-item"
+            >
+              <Stamp className="w-4 h-4 shrink-0 text-white" aria-hidden="true" />
+              <span className="truncate">Agency Letterhead &amp; Stamp</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setLocale(locale === 'fr-CM' ? 'en-CM' : 'fr-CM');
+                setMobileMenuOpen(false);
+              }}
+              className="w-full min-h-[44px] flex items-center gap-2.5 px-3 text-sm text-left text-white erp-sidebar-item"
+            >
+              <Languages className="w-4 h-4 shrink-0 text-white" aria-hidden="true" />
+              <span className="truncate">Language ({locale === 'fr-CM' ? 'FR → EN' : 'EN → FR'})</span>
+            </button>
+          </div>
+        </div>
+      </nav>
+    </div>
+  );
+
   return (
     <>
       <div className="min-h-screen flex flex-col bg-[#F6F8FA] text-[#172B3A] erp-app-frame">
@@ -634,26 +821,25 @@ export const UniversalAppShell: React.FC = () => {
 
         <header className="min-h-[60px] lg:min-h-[76px] bg-white border-b border-[#D6DFE7] px-3 sm:px-6 py-2 flex items-center justify-between gap-2 sm:gap-3 sticky top-0 z-30 no-print">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-            {showAnySidebar && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-                  aria-label="Toggle navigation drawer"
-                  className="lg:hidden min-h-[44px] min-w-[44px] flex items-center justify-center border border-[#D6DFE7] rounded-[6px] shrink-0"
-                >
-                  {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-                </button>
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+              aria-label="Toggle navigation drawer"
+              aria-expanded={mobileMenuOpen}
+              className="lg:hidden min-h-[44px] min-w-[44px] flex items-center justify-center border border-[#D6DFE7] rounded-[6px] bg-white hover:bg-[#EDF2F6] text-[#172B3A] shrink-0"
+            >
+              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            </button>
 
-                <button
-                  type="button"
-                  onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-                  aria-label="Collapse sidebar"
-                  className="hidden lg:flex min-h-[44px] min-w-[44px] items-center justify-center border border-[#D6DFE7] rounded-[6px] hover:bg-[#EDF2F6] shrink-0"
-                >
-                  {sidebarCollapsed ? <PanelLeftOpen className="w-5 h-5" /> : <PanelLeftClose className="w-5 h-5" />}
-                </button>
-              </>
+            {showAnySidebar && (
+              <button
+                type="button"
+                onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+                aria-label="Collapse sidebar"
+                className="hidden lg:flex min-h-[44px] min-w-[44px] items-center justify-center border border-[#D6DFE7] rounded-[6px] hover:bg-[#EDF2F6] shrink-0"
+              >
+                {sidebarCollapsed ? <PanelLeftOpen className="w-5 h-5" /> : <PanelLeftClose className="w-5 h-5" />}
+              </button>
             )}
 
             <button
@@ -832,13 +1018,39 @@ export const UniversalAppShell: React.FC = () => {
             </aside>
           )}
 
-          {showAnySidebar && mobileMenuOpen && (
-            <div className="fixed inset-0 z-50 lg:hidden flex no-print">
-              <div className="w-80 max-w-[85vw] h-full erp-sidebar-blue">
-                {showClientSidebar ? clientNavContent : navContent}
+          {mobileMenuOpen && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Mobile navigation drawer"
+              className="fixed inset-0 z-50 lg:hidden flex no-print"
+            >
+              <div className="w-80 max-w-[85vw] h-full erp-sidebar-blue flex flex-col">
+                {showAnySidebar ? (
+                  <>
+                    <div className="px-4 py-3 border-b border-[#245E9B] flex items-center justify-between gap-2">
+                      <span className="text-sm font-bold text-white truncate">
+                        {showClientSidebar ? 'Client Travel Menu' : 'Navigation Menu'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setMobileMenuOpen(false)}
+                        aria-label="Close navigation drawer"
+                        className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-[6px] border border-[#245E9B] text-white hover:bg-[#215C91] shrink-0"
+                      >
+                        <X className="w-5 h-5" aria-hidden="true" />
+                      </button>
+                    </div>
+                    <div className="flex-1 min-h-0 overflow-y-auto">
+                      {showClientSidebar ? clientNavContent : navContent}
+                    </div>
+                  </>
+                ) : (
+                  mobileSurfaceDrawerContent
+                )}
               </div>
               <div
-                className="flex-1 bg-[#172B3A]/40"
+                className="flex-1 bg-[#172B3A]/50"
                 onClick={() => setMobileMenuOpen(false)}
                 aria-hidden="true"
               />
@@ -922,6 +1134,8 @@ export const UniversalAppShell: React.FC = () => {
                   isOffline={isOffline}
                   backendStatus={backendStatus}
                   letterhead={letterheadConfig}
+                  formDrafts={formDrafts}
+                  onSaveDraft={handleSaveDraft}
                   onVerifyQr={handleOpenVerifyQr}
                   onRecordAudit={recordAudit}
                 />
@@ -932,12 +1146,17 @@ export const UniversalAppShell: React.FC = () => {
                   <PublicWebAndCustomerSurface
                     mode={route.surface}
                     locale={locale}
+                    isOffline={isOffline}
                     backendStatus={backendStatus}
                     letterhead={letterheadConfig}
+                    formDrafts={formDrafts}
+                    onSaveDraft={handleSaveDraft}
                     initialVerifyRef={verifyLookup?.ref}
                     initialVerifyType={verifyLookup?.type}
                     activeAccountRoute={route.surface === 'CUSTOMER-PWA' ? customerRoute : undefined}
                     onChangeAccountRoute={route.surface === 'CUSTOMER-PWA' ? setCustomerRoute : undefined}
+                    activePublicRoute={route.surface === 'PUBLIC-WEB' ? publicRoute : undefined}
+                    onChangePublicRoute={route.surface === 'PUBLIC-WEB' ? setPublicRoute : undefined}
                     onOpenClientAccount={() => handleRoleSwitch('CUSTOMER')}
                     onRecordAudit={recordAudit}
                   />
@@ -979,7 +1198,10 @@ export const UniversalAppShell: React.FC = () => {
                       }
                       locale={locale}
                       roleCode={roleCode}
+                      isOffline={isOffline}
                       backendStatus={backendStatus}
+                      formDrafts={formDrafts}
+                      onSaveDraft={handleSaveDraft}
                       onOpenDocument={setActiveDocument}
                       onRecordAudit={recordAudit}
                     />
@@ -994,6 +1216,9 @@ export const UniversalAppShell: React.FC = () => {
         open={letterheadModalOpen}
         config={letterheadConfig}
         locale={locale}
+        backendStatus={backendStatus}
+        isOffline={isOffline}
+        onSyncDraft={handleSaveDraft}
         onClose={() => setLetterheadModalOpen(false)}
         onSave={setLetterheadConfig}
       />

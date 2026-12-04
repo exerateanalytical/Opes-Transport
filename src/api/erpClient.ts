@@ -223,6 +223,85 @@ export async function fetchPublicParcelApi(waybill: string) {
   );
 }
 
+export interface FormDraftSavePayload {
+  formKey: string;
+  moduleId?: string;
+  branchId?: string;
+  roleCode?: string;
+  values: Record<string, string>;
+  isOffline: boolean;
+  backendStatus?: BackendConnectionStatus;
+  signal?: AbortSignal;
+  idempotencyKey?: string;
+}
+
+export interface FormDraftSaveResult {
+  formKey: string;
+  savedAt: string;
+  status: 'SAVED_REMOTE' | 'SAVED_SESSION';
+  draftVersion: number;
+}
+
+let sessionDraftSequence = 0;
+
+export async function saveFormDraftApi(
+  payload: FormDraftSavePayload
+): Promise<ApiResult<FormDraftSaveResult>> {
+  const savedAt = new Date().toISOString();
+  if (payload.isOffline || payload.backendStatus === 'UNAVAILABLE_IN_PREVIEW') {
+    sessionDraftSequence += 1;
+    return {
+      ok: true,
+      status: 200,
+      data: {
+        formKey: payload.formKey,
+        savedAt,
+        status: 'SAVED_SESSION',
+        draftVersion: sessionDraftSequence,
+      },
+    };
+  }
+
+  const idemKey = payload.idempotencyKey || createIdempotencyKey('DRF');
+  const res = await requestJson<FormDraftSaveResult>(
+    `/api/v1/forms/drafts/${encodeURIComponent(payload.formKey)}`,
+    {
+      method: 'PUT',
+      signal: payload.signal,
+      headers: buildHeaders(payload.isOffline, idemKey),
+      body: JSON.stringify({
+        moduleId: payload.moduleId,
+        branchId: payload.branchId,
+        roleCode: payload.roleCode,
+        values: payload.values,
+        updatedAt: savedAt,
+      }),
+    }
+  );
+
+  if (payload.signal?.aborted) {
+    return res;
+  }
+
+  // If preview/edge has no draft route or backend is unreachable without throwing a 4xx/5xx RBAC error,
+  // retain session draft seamlessly so user input is never lost.
+  if (!res.ok && (res.status === 0 || res.status === 404 || res.status === 405)) {
+    sessionDraftSequence += 1;
+    return {
+      ok: true,
+      status: 200,
+      data: {
+        formKey: payload.formKey,
+        savedAt,
+        status: 'SAVED_SESSION',
+        draftVersion: sessionDraftSequence,
+      },
+    };
+  }
+
+  return res;
+}
+
 export function createIdempotencyKey(prefix = 'CMD'): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
 }

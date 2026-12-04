@@ -35,6 +35,7 @@ import {
 } from '../../api/erpClient';
 import {
   StatusLabel,
+  AutoSaveStatusIndicator,
   FeedbackBanner,
   MetricCard,
   ConfirmActionDialog,
@@ -45,6 +46,7 @@ import {
   AgencyLetterheadConfig,
   QuickPopupModal,
 } from '../ui/SharedPrimitives';
+import { useAutoSaveForm } from '../../hooks/useAutoSaveForm';
 import { QrCodeDisplay } from '../ui/QrCodeDisplay';
 import {
   DocumentTemplatePayload,
@@ -359,7 +361,6 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
 
   const [entity360Target, setEntity360Target] = useState<Entity360Target | null>(null);
   const [activePopup, setActivePopup] = useState<PopupFormKind>(null);
-  const [lastAutoSaveTime, setLastAutoSaveTime] = useState<string>('');
 
   // Dynamic session records created via popup forms
   const [employeesList, setEmployeesList] = useState<EmployeeRecord[]>(SYNTHETIC_EMPLOYEES);
@@ -369,119 +370,298 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
   // Interactive operational states
   const [selectedSeat, setSelectedSeat] = useState('05B');
   const [ticketIssued, setTicketIssued] = useState<{ pnr: string; duplicate: boolean } | null>(null);
-  const [blindCountInput, setBlindCountInput] = useState('');
   const [blindCountSubmitted, setBlindCountSubmitted] = useState(false);
   const expectedShiftCashXaf = 285000;
-
-  const [journalDebit, setJournalDebit] = useState('75000');
-  const [journalCredit, setJournalCredit] = useState('75000');
-  const [journalAccount, setJournalAccount] = useState('571100');
-  const [warehouseBinCode, setWarehouseBinCode] = useState('BIN-YAO-A04');
   const [selectedWoId, setSelectedWoId] = useState(SYNTHETIC_WORK_ORDERS[0].id);
 
   const primaryEntity = mod.entities[0];
   const [liveRows, setLiveRows] = useState<Record<string, unknown>[]>([]);
 
   const pageDraftKey = activePage ? `PAGE_${activePage.pageId}` : 'PAGE_DEFAULT';
-  const pageDraft = formDrafts[pageDraftKey] || {};
+  const pageDefaults = useMemo(() => {
+    const out: Record<string, string> = {};
+    for (const fld of activePage?.fields || []) {
+      out[fld.fieldKey] = '';
+    }
+    return out;
+  }, [activePage]);
 
-  const getDraft = (key: string, defaults: Record<string, string>): Record<string, string> => ({
-    ...defaults,
-    ...(formDrafts[key] || {}),
+  const pageForm = useAutoSaveForm<Record<string, string>>({
+    formKey: pageDraftKey,
+    initialValues: pageDefaults,
+    persistedValues: formDrafts[pageDraftKey],
+    moduleId: mod.id,
+    branchId,
+    roleCode,
+    isOffline,
+    backendStatus,
+    onSyncDraft: onSaveDraft,
   });
 
-  const updateDraftField = (key: string, defaults: Record<string, string>, field: string, value: string) => {
-    const next = { ...getDraft(key, defaults), [field]: value };
-    onSaveDraft(key, next);
-    const now = new Date();
-    setLastAutoSaveTime(
-      `Auto-saved ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`
-    );
-  };
+  const empForm = useAutoSaveForm({
+    formKey: 'FORM_ADD_EMPLOYEE',
+    initialValues: {
+      fullName: '',
+      roleTitle: 'Interurban Driver',
+      branchId,
+      phone: '+237 6',
+      licenseExpiry: '2027-12-31',
+      baseSalaryXaf: '320000',
+      contractType: 'CDI',
+      qualifications: 'Category D License',
+    },
+    persistedValues: formDrafts.FORM_ADD_EMPLOYEE,
+    moduleId: mod.id,
+    branchId,
+    roleCode,
+    isOffline,
+    backendStatus,
+    onSyncDraft: onSaveDraft,
+    validate: (vals) => {
+      const errs: Partial<Record<keyof typeof vals, string>> = {};
+      if (!vals.fullName.trim()) errs.fullName = 'Employee full name is required.';
+      if (!vals.roleTitle.trim()) errs.roleTitle = 'Job title is required.';
+      return errs;
+    },
+  });
 
-  const empDefaults = {
-    fullName: '',
-    roleTitle: 'Interurban Driver',
-    branchId: branchId,
-    phone: '+237 6',
-    licenseExpiry: '2027-12-31',
-    baseSalaryXaf: '320000',
-    contractType: 'CDI',
-    qualifications: 'Category D License',
-  };
-  const empDraft = getDraft('FORM_ADD_EMPLOYEE', empDefaults);
+  const vehForm = useAutoSaveForm({
+    formKey: 'FORM_ADD_VEHICLE',
+    initialValues: {
+      plate: 'CE-880-KT',
+      model: 'Yutong ZK6148H Grand Coach (70 Seats)',
+      homeBranchId: branchId,
+      odometerKm: '45000',
+      capacitySeats: '70',
+      nextServiceKm: '55000',
+    },
+    persistedValues: formDrafts.FORM_ADD_VEHICLE,
+    moduleId: mod.id,
+    branchId,
+    roleCode,
+    isOffline,
+    backendStatus,
+    onSyncDraft: onSaveDraft,
+    validate: (vals) => {
+      const errs: Partial<Record<keyof typeof vals, string>> = {};
+      if (!vals.plate.trim()) errs.plate = 'Registration plate is required.';
+      return errs;
+    },
+  });
 
-  const vehDefaults = {
-    plate: 'CE-880-KT',
-    model: 'Yutong ZK6122H9 (48 Seats)',
-    homeBranchId: branchId,
-    odometerKm: '45000',
-    capacitySeats: '48',
-    nextServiceKm: '55000',
-  };
-  const vehDraft = getDraft('FORM_ADD_VEHICLE', vehDefaults);
+  const poForm = useAutoSaveForm({
+    formKey: 'FORM_CREATE_PO',
+    initialValues: {
+      vendor: SYNTHETIC_SUPPLIERS[0].name,
+      sku: SPARE_PARTS_STOCK[1].sku,
+      qty: '10',
+      deliveryBranch: branchId,
+      notes: 'Urgent workshop safety stock replenishment',
+    },
+    persistedValues: formDrafts.FORM_CREATE_PO,
+    moduleId: mod.id,
+    branchId,
+    roleCode,
+    isOffline,
+    backendStatus,
+    onSyncDraft: onSaveDraft,
+    validate: (vals) => {
+      const errs: Partial<Record<keyof typeof vals, string>> = {};
+      if (Number(vals.qty || 0) <= 0) errs.qty = 'Quantity must be at least 1.';
+      return errs;
+    },
+  });
 
-  const poDefaults = {
-    vendor: SYNTHETIC_SUPPLIERS[0].name,
-    sku: SPARE_PARTS_STOCK[1].sku,
-    qty: '10',
-    deliveryBranch: branchId,
-    notes: 'Urgent workshop safety stock replenishment',
-  };
-  const poDraft = getDraft('FORM_CREATE_PO', poDefaults);
+  const fuelForm = useAutoSaveForm({
+    formKey: 'FORM_FUEL_VOUCHER',
+    initialValues: {
+      vehiclePlate: SYNTHETIC_VEHICLES[0].plate,
+      liters: '145',
+      odometerKm: '142980',
+      stationName: 'TotalEnergies Mvan',
+    },
+    persistedValues: formDrafts.FORM_FUEL_VOUCHER,
+    moduleId: mod.id,
+    branchId,
+    roleCode,
+    isOffline,
+    backendStatus,
+    onSyncDraft: onSaveDraft,
+    validate: (vals) => {
+      const errs: Partial<Record<keyof typeof vals, string>> = {};
+      if (Number(vals.liters || 0) <= 0) errs.liters = 'Fuel liters must be greater than 0.';
+      return errs;
+    },
+  });
 
-  const fuelDefaults = {
-    vehiclePlate: SYNTHETIC_VEHICLES[0].plate,
-    liters: '145',
-    odometerKm: '142980',
-    stationName: 'TotalEnergies Mvan',
-  };
-  const fuelDraft = getDraft('FORM_FUEL_VOUCHER', fuelDefaults);
+  const promoForm = useAutoSaveForm({
+    formKey: 'FORM_PROMO_CAMPAIGN',
+    initialValues: {
+      code: 'VACANCES-CM-10',
+      discountPct: '10',
+      corridor: 'Yaoundé Mvan → Douala Akwa',
+      validUntil: '2026-12-31',
+    },
+    persistedValues: formDrafts.FORM_PROMO_CAMPAIGN,
+    moduleId: mod.id,
+    branchId,
+    roleCode,
+    isOffline,
+    backendStatus,
+    onSyncDraft: onSaveDraft,
+    validate: (vals) => {
+      const errs: Partial<Record<keyof typeof vals, string>> = {};
+      if (!vals.code.trim()) errs.code = 'Promo code is required.';
+      return errs;
+    },
+  });
 
-  const promoDefaults = {
-    code: 'VACANCES-CM-10',
-    discountPct: '10',
-    corridor: 'Yaoundé Mvan → Douala Akwa',
-    validUntil: '2026-12-31',
-  };
-  const promoDraft = getDraft('FORM_PROMO_CAMPAIGN', promoDefaults);
+  const corpForm = useAutoSaveForm({
+    formKey: 'FORM_CORP_ALLOCATION',
+    initialValues: {
+      accountName: SYNTHETIC_CORPORATE_CLIENTS[0].name,
+      amountXaf: '250000',
+      passCount: '20',
+    },
+    persistedValues: formDrafts.FORM_CORP_ALLOCATION,
+    moduleId: mod.id,
+    branchId,
+    roleCode,
+    isOffline,
+    backendStatus,
+    onSyncDraft: onSaveDraft,
+    validate: (vals) => {
+      const errs: Partial<Record<keyof typeof vals, string>> = {};
+      if (Number(vals.amountXaf || 0) <= 0) errs.amountXaf = 'Credit allocation must exceed 0 XAF.';
+      return errs;
+    },
+  });
 
-  const corpDefaults = {
-    accountName: SYNTHETIC_CORPORATE_CLIENTS[0].name,
-    amountXaf: '250000',
-    passCount: '20',
-  };
-  const corpDraft = getDraft('FORM_CORP_ALLOCATION', corpDefaults);
+  const quoteForm = useAutoSaveForm({
+    formKey: 'FORM_QUOTATION_PROFORMA',
+    initialValues: {
+      docKind: 'QUOTATION',
+      recipient: SYNTHETIC_CORPORATE_CLIENTS[0].name,
+      subject: 'VIP Corporate Interurban Travel Package',
+      description: 'VIP Round-Trip Seat Vouchers (Yaoundé ↔ Douala)',
+      qty: '25',
+      unitPriceXaf: '15000',
+    },
+    persistedValues: formDrafts.FORM_QUOTATION_PROFORMA,
+    moduleId: mod.id,
+    branchId,
+    roleCode,
+    isOffline,
+    backendStatus,
+    onSyncDraft: onSaveDraft,
+    validate: (vals) => {
+      const errs: Partial<Record<keyof typeof vals, string>> = {};
+      if (!vals.recipient.trim()) errs.recipient = 'Client / recipient is required.';
+      return errs;
+    },
+  });
 
-  const quoteDefaults = {
-    docKind: 'QUOTATION',
-    recipient: SYNTHETIC_CORPORATE_CLIENTS[0].name,
-    subject: 'VIP Corporate Interurban Travel Package',
-    description: 'VIP Round-Trip Seat Vouchers (Yaoundé ↔ Douala)',
-    qty: '25',
-    unitPriceXaf: '15000',
-  };
-  const quoteDraft = getDraft('FORM_QUOTATION_PROFORMA', quoteDefaults);
+  const expenseForm = useAutoSaveForm({
+    formKey: 'FORM_EXPENSE_CLAIM',
+    initialValues: {
+      description: 'Highway Toll & Terminal Cleaning Advance',
+      amountXaf: '45000',
+      category: 'Terminal Operations',
+    },
+    persistedValues: formDrafts.FORM_EXPENSE_CLAIM,
+    moduleId: mod.id,
+    branchId,
+    roleCode,
+    isOffline,
+    backendStatus,
+    onSyncDraft: onSaveDraft,
+    validate: (vals) => {
+      const errs: Partial<Record<keyof typeof vals, string>> = {};
+      if (!vals.description.trim()) errs.description = 'Description is required.';
+      if (Number(vals.amountXaf || 0) <= 0) errs.amountXaf = 'Amount must exceed 0 XAF.';
+      return errs;
+    },
+  });
 
-  const expenseDefaults = {
-    description: 'Highway Toll & Terminal Cleaning Advance',
-    amountXaf: '45000',
-    category: 'Terminal Operations',
-  };
-  const expenseDraft = getDraft('FORM_EXPENSE_CLAIM', expenseDefaults);
+  const charterForm = useAutoSaveForm({
+    formKey: 'FORM_PROJECT_CHARTER',
+    initialValues: {
+      projectName: 'Bafoussam Automated BaggageBay Expansion',
+      budgetXaf: '8500000',
+      period: 'Q1–Q2 2027',
+    },
+    persistedValues: formDrafts.FORM_PROJECT_CHARTER,
+    moduleId: mod.id,
+    branchId,
+    roleCode,
+    isOffline,
+    backendStatus,
+    onSyncDraft: onSaveDraft,
+    validate: (vals) => {
+      const errs: Partial<Record<keyof typeof vals, string>> = {};
+      if (!vals.projectName.trim()) errs.projectName = 'Project title is required.';
+      return errs;
+    },
+  });
 
-  const charterDefaults = {
-    projectName: 'Bafoussam Automated BaggageBay Expansion',
-    budgetXaf: '8500000',
-    period: 'Q1–Q2 2027',
-  };
-  const charterDraft = getDraft('FORM_PROJECT_CHARTER', charterDefaults);
+  const safetyForm = useAutoSaveForm({
+    formKey: 'FORM_SAFETY_UPDATE',
+    initialValues: {
+      caseRef: SYNTHETIC_SUPPORT_CASES[0].caseId,
+      note: '',
+    },
+    persistedValues: formDrafts.FORM_SAFETY_UPDATE,
+    moduleId: mod.id,
+    branchId,
+    roleCode,
+    isOffline,
+    backendStatus,
+    onSyncDraft: onSaveDraft,
+  });
 
-  const safetyDefaults = {
-    caseRef: SYNTHETIC_SUPPORT_CASES[0].caseId,
-    note: '',
-  };
-  const safetyDraft = getDraft('FORM_SAFETY_UPDATE', safetyDefaults);
+  const journalForm = useAutoSaveForm({
+    formKey: 'FORM_M32_JOURNAL',
+    initialValues: {
+      account: '571100',
+      debit: '75000',
+      credit: '75000',
+    },
+    persistedValues: formDrafts.FORM_M32_JOURNAL,
+    moduleId: 'M32',
+    branchId,
+    roleCode,
+    isOffline,
+    backendStatus,
+    onSyncDraft: onSaveDraft,
+  });
+
+  const blindCountForm = useAutoSaveForm({
+    formKey: 'FORM_M33_BLIND_COUNT',
+    initialValues: {
+      countedCash: '',
+    },
+    persistedValues: formDrafts.FORM_M33_BLIND_COUNT,
+    moduleId: 'M33',
+    branchId,
+    roleCode,
+    isOffline,
+    backendStatus,
+    onSyncDraft: onSaveDraft,
+  });
+
+  const warehouseBinForm = useAutoSaveForm({
+    formKey: 'FORM_M18_WAREHOUSE_BIN',
+    initialValues: {
+      binCode: 'BIN-YAO-A04',
+    },
+    persistedValues: formDrafts.FORM_M18_WAREHOUSE_BIN,
+    moduleId: 'M18',
+    branchId,
+    roleCode,
+    isOffline,
+    backendStatus,
+    onSyncDraft: onSaveDraft,
+  });
 
   const loadEntityRows = async () => {
     if (!primaryEntity || !activePage || !hasPageRead || backendStatus !== 'JAVA_CONNECTED') {
@@ -534,7 +714,7 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
       const apiRes = await executeModuleCommandApi(
         mod.id,
         permCode,
-        { pageId: activePage?.pageId, formValues: pageDraft, reason: reason || '' },
+        { pageId: activePage?.pageId, formValues: pageForm.values, reason: reason || '' },
         isOffline,
         idemKey
       );
@@ -615,91 +795,94 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
   };
 
   const handleSyscohadaSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const d = Number(journalDebit || 0);
-    const c = Number(journalCredit || 0);
+    await journalForm.handleSubmit(async (vals) => {
+      const d = Number(vals.debit || 0);
+      const c = Number(vals.credit || 0);
 
-    if (backendStatus === 'JAVA_CONNECTED') {
-      const apiRes = await postSyscohadaJournalApi(
-        `JRN-${Date.now().toString().slice(-5)}`,
-        `SYSCOHADA Posting ${journalAccount}`,
-        [
-          { accountCode: journalAccount, debitXaf: d, creditXaf: 0, branchCode: branchId },
-          { accountCode: '706100', debitXaf: 0, creditXaf: c, branchCode: branchId },
-        ],
-        isOffline
-      );
-      if (!apiRes.ok) {
+      if (backendStatus === 'JAVA_CONNECTED') {
+        const apiRes = await postSyscohadaJournalApi(
+          `JRN-${Date.now().toString().slice(-5)}`,
+          `SYSCOHADA Posting ${vals.account}`,
+          [
+            { accountCode: vals.account, debitXaf: d, creditXaf: 0, branchCode: branchId },
+            { accountCode: '706100', debitXaf: 0, creditXaf: c, branchCode: branchId },
+          ],
+          isOffline
+        );
+        if (!apiRes.ok) {
+          setActionFeedback({
+            tone: 'danger',
+            text: apiRes.problem?.detail || 'Journal entry could not be posted.',
+          });
+          return;
+        }
         setActionFeedback({
-          tone: 'danger',
-          text: apiRes.problem?.detail || 'Journal entry could not be posted.',
+          tone: 'success',
+          text: `Posted journal entry (${formatXaf(d, locale)}).`,
         });
         return;
       }
-      setActionFeedback({
-        tone: 'success',
-        text: `Posted journal entry (${formatXaf(d, locale)}).`,
-      });
-      return;
-    }
 
-    const acct = SYNTHETIC_SYSCOHADA_ACCOUNTS.find((a) => a.code === journalAccount);
-    if (acct?.status !== 'ACTIVE') {
-      setActionFeedback({
-        tone: 'danger',
-        text: `Account ${journalAccount} is pending activation by Chief Accountant before posting.`,
-      });
-      return;
-    }
-    if (d <= 0 || d !== c) {
-      setActionFeedback({
-        tone: 'danger',
-        text: `Debit (${formatXaf(d, locale)}) must equal Credit (${formatXaf(c, locale)}).`,
-      });
-      return;
-    }
-    void executeCommand('accounting.m32-p02.post', `Post Journal Entry (${formatXaf(d, locale)})`);
+      const acct = SYNTHETIC_SYSCOHADA_ACCOUNTS.find((a) => a.code === vals.account);
+      if (acct?.status !== 'ACTIVE') {
+        setActionFeedback({
+          tone: 'danger',
+          text: `Account ${vals.account} is pending activation by Chief Accountant before posting.`,
+        });
+        return;
+      }
+      if (d <= 0 || d !== c) {
+        setActionFeedback({
+          tone: 'danger',
+          text: `Debit (${formatXaf(d, locale)}) must equal Credit (${formatXaf(c, locale)}).`,
+        });
+        return;
+      }
+      void executeCommand('accounting.m32-p02.post', `Post Journal Entry (${formatXaf(d, locale)})`);
+    }, e);
   };
 
-  const handlePersistPageRecord = async () => {
-    const newRef = `REC-${mod.id}-${Date.now().toString().slice(-5)}`;
-    setSubmittedRecordRefs((prev) => ({ ...prev, [pageDraftKey]: newRef }));
+  const handlePersistPageRecord = async (): Promise<boolean> => {
+    return pageForm.handleSubmit(async (vals) => {
+      const newRef = `REC-${mod.id}-${Date.now().toString().slice(-5)}`;
+      setSubmittedRecordRefs((prev) => ({ ...prev, [pageDraftKey]: newRef }));
 
-    if (!primaryEntity || !activePage || backendStatus !== 'JAVA_CONNECTED') {
-      onRecordAudit({
-        eventKey: `AUD-${Date.now().toString().slice(-5)}`,
-        actor: `${roleCode.toLowerCase()}.user`,
-        role: roleCode,
-        command: `${mod.id.toLowerCase()}.record.submit`,
-        decision: 'ALLOW',
-        reason: newRef,
-      });
-      setActionFeedback({
-        tone: 'success',
-        text: `Record ${newRef} saved and QR-authenticated.`,
-      });
-      return;
-    }
-    const perm = activePage.actions[0]?.permission || activePage.readPermission;
-    const payload: Record<string, unknown> = {};
-    for (const col of primaryEntity.columns) {
-      if (pageDraft[col] !== undefined && pageDraft[col] !== '') {
-        payload[col] = pageDraft[col];
+      if (!primaryEntity || !activePage || backendStatus !== 'JAVA_CONNECTED') {
+        onRecordAudit({
+          eventKey: `AUD-${Date.now().toString().slice(-5)}`,
+          actor: `${roleCode.toLowerCase()}.user`,
+          role: roleCode,
+          command: `${mod.id.toLowerCase()}.record.submit`,
+          decision: 'ALLOW',
+          reason: newRef,
+        });
+        setActionFeedback({
+          tone: 'success',
+          text: `Record ${newRef} saved and QR-authenticated.`,
+        });
+        return;
       }
-    }
-    const res = await insertModuleEntityRowApi(mod.id, primaryEntity.schema, primaryEntity.table, perm, payload, isOffline);
-    if (res.ok) {
-      setActionFeedback({
-        tone: 'success',
-        text: `Record ${newRef} persisted to PostgreSQL.`,
-      });
-      void loadEntityRows();
-    } else {
-      setActionFeedback({
-        tone: 'danger',
-        text: res.problem?.detail || 'Unable to save record.',
-      });
-    }
+      const perm = activePage.actions[0]?.permission || activePage.readPermission;
+      const payload: Record<string, unknown> = {};
+      for (const col of primaryEntity.columns) {
+        if (vals[col] !== undefined && vals[col] !== '') {
+          payload[col] = vals[col];
+        }
+      }
+      const res = await insertModuleEntityRowApi(mod.id, primaryEntity.schema, primaryEntity.table, perm, payload, isOffline);
+      if (res.ok) {
+        setActionFeedback({
+          tone: 'success',
+          text: `Record ${newRef} persisted to PostgreSQL.`,
+        });
+        void loadEntityRows();
+      } else {
+        setActionFeedback({
+          tone: 'danger',
+          text: res.problem?.detail || 'Unable to save record.',
+        });
+      }
+    });
   };
 
   const renderDomainPanel = () => {
@@ -1001,7 +1184,7 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
             {ticketIssued ? (
               <ReceiptPreview
                 pnr={ticketIssued.pnr}
-                passengerName={pageDraft.passenger_name || 'Walk-in Passenger'}
+                passengerName={pageForm.values.passenger_name || 'Walk-in Passenger'}
                 routeLabel={`${trip.originCity} -> ${trip.destCity}`}
                 seat={selectedSeat}
                 amountXaf={trip.fareXaf}
@@ -1195,7 +1378,13 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
             <h3 className="text-base font-bold text-[#172B3A]">
               Custody, Warehouse Bins & Last-Mile Delivery
             </h3>
-            <StatusLabel tone="info" label="Custody Scan Active" />
+            <div className="flex items-center gap-3">
+              <AutoSaveStatusIndicator
+                status={warehouseBinForm.autoSaveStatus}
+                label={warehouseBinForm.autoSaveLabel}
+              />
+              <StatusLabel tone="info" label="Custody Scan Active" />
+            </div>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
@@ -1203,8 +1392,8 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
               <input
                 id="wh-bin-input"
                 type="text"
-                value={warehouseBinCode}
-                onChange={(e) => setWarehouseBinCode(e.target.value)}
+                value={warehouseBinForm.values.binCode}
+                onChange={(e) => warehouseBinForm.setField('binCode', e.target.value)}
                 className="erp-input w-full tabular-nums"
               />
             </div>
@@ -1227,10 +1416,13 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
           </div>
           <button
             type="button"
+            disabled={warehouseBinForm.isSubmitting}
             onClick={() =>
-              void executeCommand(
-                activePage?.actions[0]?.permission || 'parcels.m16-p03.scan-transfer',
-                `Update Custody Scan (${SYNTHETIC_PARCELS[0].waybill} in ${warehouseBinCode})`
+              void warehouseBinForm.handleSubmit((vals) =>
+                executeCommand(
+                  activePage?.actions[0]?.permission || 'parcels.m16-p03.scan-transfer',
+                  `Update Custody Scan (${SYNTHETIC_PARCELS[0].waybill} in ${vals.binCode})`
+                )
               )
             }
             className="erp-btn-primary inline-flex items-center gap-2"
@@ -1663,16 +1855,22 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
       return (
         <div className="space-y-4">
           <form onSubmit={handleSyscohadaSubmit} className="erp-panel p-5 space-y-4">
-            <h3 className="text-base font-bold text-[#172B3A]">
-              SYSCOHADA Journal Entry (XAF)
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-base font-bold text-[#172B3A]">
+                SYSCOHADA Journal Entry (XAF)
+              </h3>
+              <AutoSaveStatusIndicator
+                status={journalForm.autoSaveStatus}
+                label={journalForm.autoSaveLabel}
+              />
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
               <div>
                 <label htmlFor="sys-acct" className="block font-semibold mb-1">Account</label>
                 <select
                   id="sys-acct"
-                  value={journalAccount}
-                  onChange={(e) => setJournalAccount(e.target.value)}
+                  value={journalForm.values.account}
+                  onChange={(e) => journalForm.setField('account', e.target.value)}
                   className="erp-input w-full"
                 >
                   {SYNTHETIC_SYSCOHADA_ACCOUNTS.map((a) => (
@@ -1687,8 +1885,8 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
                 <input
                   id="sys-debit"
                   type="number"
-                  value={journalDebit}
-                  onChange={(e) => setJournalDebit(e.target.value)}
+                  value={journalForm.values.debit}
+                  onChange={(e) => journalForm.setField('debit', e.target.value)}
                   className="erp-input w-full tabular-nums"
                 />
               </div>
@@ -1697,14 +1895,18 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
                 <input
                   id="sys-credit"
                   type="number"
-                  value={journalCredit}
-                  onChange={(e) => setJournalCredit(e.target.value)}
+                  value={journalForm.values.credit}
+                  onChange={(e) => journalForm.setField('credit', e.target.value)}
                   className="erp-input w-full tabular-nums"
                 />
               </div>
             </div>
             <div className="flex justify-end">
-              <button type="submit" className="erp-btn-primary inline-flex items-center gap-2">
+              <button
+                type="submit"
+                disabled={journalForm.isSubmitting}
+                className="erp-btn-primary inline-flex items-center gap-2"
+              >
                 <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
                 <span>Post Balanced Journal Entry</span>
               </button>
@@ -1751,10 +1953,16 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
             <h3 className="text-base font-bold text-[#172B3A]">
               Shift Cash Drawer Reconciliation
             </h3>
-            <StatusLabel
-              tone={blindCountSubmitted ? 'info' : 'warning'}
-              label={blindCountSubmitted ? 'Submitted for Review' : 'Count Required'}
-            />
+            <div className="flex items-center gap-3">
+              <AutoSaveStatusIndicator
+                status={blindCountForm.autoSaveStatus}
+                label={blindCountForm.autoSaveLabel}
+              />
+              <StatusLabel
+                tone={blindCountSubmitted ? 'info' : 'warning'}
+                label={blindCountSubmitted ? 'Submitted for Review' : 'Count Required'}
+              />
+            </div>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
             <div>
@@ -1764,8 +1972,8 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
               <input
                 id="blind-cash-input"
                 type="number"
-                value={blindCountInput}
-                onChange={(e) => setBlindCountInput(e.target.value)}
+                value={blindCountForm.values.countedCash}
+                onChange={(e) => blindCountForm.setField('countedCash', e.target.value)}
                 placeholder="Enter exact drawer count..."
                 className="erp-input w-full tabular-nums"
               />
@@ -1777,27 +1985,29 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
               </div>
               {blindCountSubmitted && (
                 <div className="text-xs font-semibold text-[#7A4600] mt-1">
-                  Variance: {formatXaf(Number(blindCountInput || 0) - expectedShiftCashXaf, locale)}
+                  Variance: {formatXaf(Number(blindCountForm.values.countedCash || 0) - expectedShiftCashXaf, locale)}
                 </div>
               )}
             </div>
           </div>
           <button
             type="button"
-            disabled={!blindCountInput || isOffline}
-            onClick={async () => {
-              if (backendStatus === 'JAVA_CONNECTED') {
-                const res = await submitBlindCashCountApi('92000000-0000-0000-0000-000000000001', Number(blindCountInput), isOffline);
-                if (!res.ok) {
-                  setActionFeedback({ tone: 'danger', text: res.problem?.detail || 'Cash count submission rejected.' });
+            disabled={!blindCountForm.values.countedCash || isOffline || blindCountForm.isSubmitting}
+            onClick={() => {
+              void blindCountForm.handleSubmit(async (vals) => {
+                if (backendStatus === 'JAVA_CONNECTED') {
+                  const res = await submitBlindCashCountApi('92000000-0000-0000-0000-000000000001', Number(vals.countedCash), isOffline);
+                  if (!res.ok) {
+                    setActionFeedback({ tone: 'danger', text: res.problem?.detail || 'Cash count submission rejected.' });
+                    return;
+                  }
+                  setBlindCountSubmitted(true);
+                  setActionFeedback({ tone: 'success', text: 'Shift cash count saved for branch manager review.' });
                   return;
                 }
                 setBlindCountSubmitted(true);
-                setActionFeedback({ tone: 'success', text: 'Shift cash count saved for branch manager review.' });
-                return;
-              }
-              setBlindCountSubmitted(true);
-              void executeCommand('cash.m33-p03.submit-count', 'Submit Shift Cash Count');
+                void executeCommand('cash.m33-p03.submit-count', 'Submit Shift Cash Count');
+              });
             }}
             className="erp-btn-primary inline-flex items-center gap-2"
           >
@@ -2237,9 +2447,11 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
         open={activePopup === 'PAGE_RECORD' && Boolean(activePage)}
         title={`${activePage?.title || ''} — Entry Form`}
         locale={locale}
-        autoSaveLabel={lastAutoSaveTime || 'Auto-save enabled'}
+        autoSaveStatus={pageForm.autoSaveStatus}
+        autoSaveLabel={pageForm.autoSaveLabel}
+        isSubmitting={pageForm.isSubmitting}
         onClose={() => setActivePopup(null)}
-        onSubmit={() => void handlePersistPageRecord()}
+        onSubmit={() => handlePersistPageRecord()}
         submitLabel="Save & Generate QR"
       >
         {activePage && (
@@ -2260,11 +2472,8 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
                         ? 'number'
                         : 'text'
                     }
-                    value={pageDraft[fld.fieldKey] || ''}
-                    onChange={(e) => {
-                      onSaveDraft(pageDraftKey, { ...pageDraft, [fld.fieldKey]: e.target.value });
-                      setLastAutoSaveTime('Auto-saved');
-                    }}
+                    value={pageForm.values[fld.fieldKey] || ''}
+                    onChange={(e) => pageForm.setField(fld.fieldKey, e.target.value)}
                     placeholder={friendlyPlaceholder(fld.uiTypeHint)}
                     className="erp-input w-full"
                   />
@@ -2273,7 +2482,7 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
             </div>
             <div className="flex items-center justify-between gap-4 border-t border-[#EDF2F6] pt-3">
               <div className="text-xs text-[#465A69]">
-                Draft fields are saved live as you type and bound to a verifiable QR record upon submission.
+                Draft fields are debounced &amp; auto-saved to the API as you type and bound to a verifiable QR record upon submission.
               </div>
               <QrCodeDisplay
                 docRef={submittedRecordRefs[pageDraftKey] || `DRAFT-${activePage.pageId}`}
@@ -2290,34 +2499,39 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
         open={activePopup === 'ADD_EMPLOYEE'}
         title="Add New Staff / Crew Member"
         locale={locale}
-        autoSaveLabel={lastAutoSaveTime || 'Auto-save enabled'}
+        autoSaveStatus={empForm.autoSaveStatus}
+        autoSaveLabel={empForm.autoSaveLabel}
+        isSubmitting={empForm.isSubmitting}
         onClose={() => setActivePopup(null)}
-        onSubmit={() => {
-          const code = `EMP-${String(employeesList.length + 51).padStart(4, '0')}`;
-          const created: EmployeeRecord = {
-            code,
-            fullName: empDraft.fullName.trim() || 'Nouveau Chauffeur',
-            roleTitle: empDraft.roleTitle,
-            branchId: empDraft.branchId,
-            licenseExpiry: empDraft.licenseExpiry,
-            baseSalaryXaf: Number(empDraft.baseSalaryXaf || 280000),
-            cnpsRatePct: 4.2,
-            status: 'ACTIVE',
-          };
-          setEmployeesList((prev) => [created, ...prev]);
-          setActionFeedback({
-            tone: 'success',
-            text: `Employee ${created.fullName} (${code}) added to registry.`,
-          });
-          onRecordAudit({
-            eventKey: `AUD-${Date.now().toString().slice(-5)}`,
-            actor: `${roleCode.toLowerCase()}.hr`,
-            role: roleCode,
-            command: 'hr.employee.create',
-            decision: 'ALLOW',
-            reason: code,
-          });
-        }}
+        onSubmit={() =>
+          empForm.handleSubmit((vals) => {
+            const code = `EMP-${String(employeesList.length + 51).padStart(4, '0')}`;
+            const created: EmployeeRecord = {
+              code,
+              fullName: vals.fullName.trim(),
+              roleTitle: vals.roleTitle,
+              branchId: vals.branchId,
+              licenseExpiry: vals.licenseExpiry,
+              baseSalaryXaf: Number(vals.baseSalaryXaf || 280000),
+              cnpsRatePct: 4.2,
+              status: 'ACTIVE',
+            };
+            setEmployeesList((prev) => [created, ...prev]);
+            setActionFeedback({
+              tone: 'success',
+              text: `Employee ${created.fullName} (${code}) added to registry.`,
+            });
+            onRecordAudit({
+              eventKey: `AUD-${Date.now().toString().slice(-5)}`,
+              actor: `${roleCode.toLowerCase()}.hr`,
+              role: roleCode,
+              command: 'hr.employee.create',
+              decision: 'ALLOW',
+              reason: code,
+            });
+            empForm.resetForm();
+          })
+        }
         submitLabel="Save Employee Record"
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
@@ -2326,28 +2540,34 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
             <input
               id="emp-full-name"
               type="text"
-              value={empDraft.fullName}
-              onChange={(e) => updateDraftField('FORM_ADD_EMPLOYEE', empDefaults, 'fullName', e.target.value)}
+              value={empForm.values.fullName}
+              onChange={(e) => empForm.setField('fullName', e.target.value)}
               placeholder="e.g. Rodrigue Fotso"
               className="erp-input w-full"
             />
+            {empForm.errors.fullName && (
+              <p className="text-xs font-semibold text-[#A12222] mt-1">{empForm.errors.fullName}</p>
+            )}
           </div>
           <div>
-            <label htmlFor="emp-role-title" className="block font-semibold mb-1">Job Role / Position</label>
+            <label htmlFor="emp-role-title" className="block font-semibold mb-1">Job Role / Position *</label>
             <input
               id="emp-role-title"
               type="text"
-              value={empDraft.roleTitle}
-              onChange={(e) => updateDraftField('FORM_ADD_EMPLOYEE', empDefaults, 'roleTitle', e.target.value)}
+              value={empForm.values.roleTitle}
+              onChange={(e) => empForm.setField('roleTitle', e.target.value)}
               className="erp-input w-full"
             />
+            {empForm.errors.roleTitle && (
+              <p className="text-xs font-semibold text-[#A12222] mt-1">{empForm.errors.roleTitle}</p>
+            )}
           </div>
           <div>
             <label htmlFor="emp-branch" className="block font-semibold mb-1">Assigned Branch</label>
             <select
               id="emp-branch"
-              value={empDraft.branchId}
-              onChange={(e) => updateDraftField('FORM_ADD_EMPLOYEE', empDefaults, 'branchId', e.target.value)}
+              value={empForm.values.branchId}
+              onChange={(e) => empForm.setField('branchId', e.target.value)}
               className="erp-input w-full"
             >
               {SYNTHETIC_BRANCHES.map((b) => (
@@ -2360,8 +2580,8 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
             <input
               id="emp-phone"
               type="tel"
-              value={empDraft.phone}
-              onChange={(e) => updateDraftField('FORM_ADD_EMPLOYEE', empDefaults, 'phone', e.target.value)}
+              value={empForm.values.phone}
+              onChange={(e) => empForm.setField('phone', e.target.value)}
               className="erp-input w-full tabular-nums"
             />
           </div>
@@ -2369,8 +2589,8 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
             <label htmlFor="emp-contract" className="block font-semibold mb-1">Contract Type</label>
             <select
               id="emp-contract"
-              value={empDraft.contractType}
-              onChange={(e) => updateDraftField('FORM_ADD_EMPLOYEE', empDefaults, 'contractType', e.target.value)}
+              value={empForm.values.contractType}
+              onChange={(e) => empForm.setField('contractType', e.target.value)}
               className="erp-input w-full"
             >
               <option value="CDI">CDI — Permanent</option>
@@ -2383,8 +2603,8 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
             <input
               id="emp-license"
               type="date"
-              value={empDraft.licenseExpiry}
-              onChange={(e) => updateDraftField('FORM_ADD_EMPLOYEE', empDefaults, 'licenseExpiry', e.target.value)}
+              value={empForm.values.licenseExpiry}
+              onChange={(e) => empForm.setField('licenseExpiry', e.target.value)}
               className="erp-input w-full tabular-nums"
             />
           </div>
@@ -2393,8 +2613,8 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
             <input
               id="emp-salary"
               type="number"
-              value={empDraft.baseSalaryXaf}
-              onChange={(e) => updateDraftField('FORM_ADD_EMPLOYEE', empDefaults, 'baseSalaryXaf', e.target.value)}
+              value={empForm.values.baseSalaryXaf}
+              onChange={(e) => empForm.setField('baseSalaryXaf', e.target.value)}
               className="erp-input w-full tabular-nums"
             />
           </div>
@@ -2403,8 +2623,8 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
             <input
               id="emp-quals"
               type="text"
-              value={empDraft.qualifications}
-              onChange={(e) => updateDraftField('FORM_ADD_EMPLOYEE', empDefaults, 'qualifications', e.target.value)}
+              value={empForm.values.qualifications}
+              onChange={(e) => empForm.setField('qualifications', e.target.value)}
               className="erp-input w-full"
             />
           </div>
@@ -2416,21 +2636,25 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
         open={activePopup === 'ADD_VEHICLE'}
         title="Register Coach / Fleet Vehicle"
         locale={locale}
-        autoSaveLabel={lastAutoSaveTime || 'Auto-save enabled'}
+        autoSaveStatus={vehForm.autoSaveStatus}
+        autoSaveLabel={vehForm.autoSaveLabel}
+        isSubmitting={vehForm.isSubmitting}
         onClose={() => setActivePopup(null)}
-        onSubmit={() => {
-          const v: VehicleRecord = {
-            plate: vehDraft.plate.toUpperCase(),
-            model: vehDraft.model,
-            homeBranchId: vehDraft.homeBranchId,
-            odometerKm: Number(vehDraft.odometerKm || 0),
-            capacitySeats: Number(vehDraft.capacitySeats || 48),
-            nextServiceKm: Number(vehDraft.nextServiceKm || 55000),
-            safetyStatus: 'CLEARED',
-          };
-          setVehiclesList((prev) => [v, ...prev]);
-          setActionFeedback({ tone: 'success', text: `Coach ${v.plate} registered to fleet.` });
-        }}
+        onSubmit={() =>
+          vehForm.handleSubmit((vals) => {
+            const v: VehicleRecord = {
+              plate: vals.plate.toUpperCase(),
+              model: vals.model,
+              homeBranchId: vals.homeBranchId,
+              odometerKm: Number(vals.odometerKm || 0),
+              capacitySeats: Number(vals.capacitySeats || 70),
+              nextServiceKm: Number(vals.nextServiceKm || 55000),
+              safetyStatus: 'CLEARED',
+            };
+            setVehiclesList((prev) => [v, ...prev]);
+            setActionFeedback({ tone: 'success', text: `Coach ${v.plate} registered to fleet.` });
+          })
+        }
         submitLabel="Register Coach"
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
@@ -2439,18 +2663,21 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
             <input
               id="veh-plate"
               type="text"
-              value={vehDraft.plate}
-              onChange={(e) => updateDraftField('FORM_ADD_VEHICLE', vehDefaults, 'plate', e.target.value)}
+              value={vehForm.values.plate}
+              onChange={(e) => vehForm.setField('plate', e.target.value)}
               className="erp-input w-full tabular-nums"
             />
+            {vehForm.errors.plate && (
+              <p className="text-xs font-semibold text-[#A12222] mt-1">{vehForm.errors.plate}</p>
+            )}
           </div>
           <div>
-            <label htmlFor="veh-model" className="block font-semibold mb-1">Make & Model</label>
+            <label htmlFor="veh-model" className="block font-semibold mb-1">Make &amp; Model</label>
             <input
               id="veh-model"
               type="text"
-              value={vehDraft.model}
-              onChange={(e) => updateDraftField('FORM_ADD_VEHICLE', vehDefaults, 'model', e.target.value)}
+              value={vehForm.values.model}
+              onChange={(e) => vehForm.setField('model', e.target.value)}
               className="erp-input w-full"
             />
           </div>
@@ -2459,8 +2686,8 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
             <input
               id="veh-odo"
               type="number"
-              value={vehDraft.odometerKm}
-              onChange={(e) => updateDraftField('FORM_ADD_VEHICLE', vehDefaults, 'odometerKm', e.target.value)}
+              value={vehForm.values.odometerKm}
+              onChange={(e) => vehForm.setField('odometerKm', e.target.value)}
               className="erp-input w-full tabular-nums"
             />
           </div>
@@ -2469,8 +2696,8 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
             <input
               id="veh-seats"
               type="number"
-              value={vehDraft.capacitySeats}
-              onChange={(e) => updateDraftField('FORM_ADD_VEHICLE', vehDefaults, 'capacitySeats', e.target.value)}
+              value={vehForm.values.capacitySeats}
+              onChange={(e) => vehForm.setField('capacitySeats', e.target.value)}
               className="erp-input w-full tabular-nums"
             />
           </div>
@@ -2482,29 +2709,33 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
         open={activePopup === 'CREATE_PO'}
         title="Create Supplier Purchase Order (Bon de Commande)"
         locale={locale}
-        autoSaveLabel={lastAutoSaveTime || 'Auto-save enabled'}
+        autoSaveStatus={poForm.autoSaveStatus}
+        autoSaveLabel={poForm.autoSaveLabel}
+        isSubmitting={poForm.isSubmitting}
         onClose={() => setActivePopup(null)}
-        onSubmit={() => {
-          void executeCommand(
-            activePage?.actions[0]?.permission || 'procurement.m28-p01.create',
-            `Purchase Order (${poDraft.qty} × ${poDraft.sku} to ${poDraft.vendor})`
-          );
-          const part = SPARE_PARTS_STOCK.find((s) => s.sku === poDraft.sku) || SPARE_PARTS_STOCK[0];
-          const qty = Number(poDraft.qty || 1);
-          onOpenDocument({
-            kind: 'PURCHASE_ORDER',
-            docRef: `PO-2026-${Date.now().toString().slice(-3)}`,
-            recipientTitle: poDraft.vendor,
-            recipientSubtitle: `Delivery Terminal: ${poDraft.deliveryBranch}`,
-            subjectLine: `Official Spare Parts Purchase Order — ${part.name}`,
-            issueDate: new Date().toISOString().slice(0, 10),
-            validUntilOrPeriod: 'Net 30 Days',
-            lineItems: [
-              { description: `${part.sku} — ${part.name}`, qty, unitPriceXaf: part.unitCostXaf, totalXaf: qty * part.unitCostXaf },
-            ],
-            notes: poDraft.notes,
-          });
-        }}
+        onSubmit={() =>
+          poForm.handleSubmit((vals) => {
+            void executeCommand(
+              activePage?.actions[0]?.permission || 'procurement.m28-p01.create',
+              `Purchase Order (${vals.qty} × ${vals.sku} to ${vals.vendor})`
+            );
+            const part = SPARE_PARTS_STOCK.find((s) => s.sku === vals.sku) || SPARE_PARTS_STOCK[0];
+            const qty = Number(vals.qty || 1);
+            onOpenDocument({
+              kind: 'PURCHASE_ORDER',
+              docRef: `PO-2026-${Date.now().toString().slice(-3)}`,
+              recipientTitle: vals.vendor,
+              recipientSubtitle: `Delivery Terminal: ${vals.deliveryBranch}`,
+              subjectLine: `Official Spare Parts Purchase Order — ${part.name}`,
+              issueDate: new Date().toISOString().slice(0, 10),
+              validUntilOrPeriod: 'Net 30 Days',
+              lineItems: [
+                { description: `${part.sku} — ${part.name}`, qty, unitPriceXaf: part.unitCostXaf, totalXaf: qty * part.unitCostXaf },
+              ],
+              notes: vals.notes,
+            });
+          })
+        }
         submitLabel="Submit & Preview Printable PO"
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
@@ -2512,8 +2743,8 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
             <label htmlFor="popup-po-vendor" className="block font-semibold mb-1">Approved Supplier</label>
             <select
               id="popup-po-vendor"
-              value={poDraft.vendor}
-              onChange={(e) => updateDraftField('FORM_CREATE_PO', poDefaults, 'vendor', e.target.value)}
+              value={poForm.values.vendor}
+              onChange={(e) => poForm.setField('vendor', e.target.value)}
               className="erp-input w-full"
             >
               {SYNTHETIC_SUPPLIERS.map((s) => (
@@ -2525,8 +2756,8 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
             <label htmlFor="popup-po-sku" className="block font-semibold mb-1">Spare Part / SKU</label>
             <select
               id="popup-po-sku"
-              value={poDraft.sku}
-              onChange={(e) => updateDraftField('FORM_CREATE_PO', poDefaults, 'sku', e.target.value)}
+              value={poForm.values.sku}
+              onChange={(e) => poForm.setField('sku', e.target.value)}
               className="erp-input w-full"
             >
               {SPARE_PARTS_STOCK.map((item) => (
@@ -2535,23 +2766,26 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
             </select>
           </div>
           <div>
-            <label htmlFor="popup-po-qty" className="block font-semibold mb-1">Quantity</label>
+            <label htmlFor="popup-po-qty" className="block font-semibold mb-1">Quantity *</label>
             <input
               id="popup-po-qty"
               type="number"
               min="1"
-              value={poDraft.qty}
-              onChange={(e) => updateDraftField('FORM_CREATE_PO', poDefaults, 'qty', e.target.value)}
+              value={poForm.values.qty}
+              onChange={(e) => poForm.setField('qty', e.target.value)}
               className="erp-input w-full tabular-nums"
             />
+            {poForm.errors.qty && (
+              <p className="text-xs font-semibold text-[#A12222] mt-1">{poForm.errors.qty}</p>
+            )}
           </div>
           <div>
             <label htmlFor="popup-po-notes" className="block font-semibold mb-1">Delivery Notes</label>
             <input
               id="popup-po-notes"
               type="text"
-              value={poDraft.notes}
-              onChange={(e) => updateDraftField('FORM_CREATE_PO', poDefaults, 'notes', e.target.value)}
+              value={poForm.values.notes}
+              onChange={(e) => poForm.setField('notes', e.target.value)}
               className="erp-input w-full"
             />
           </div>
@@ -2563,12 +2797,16 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
         open={activePopup === 'FUEL_VOUCHER'}
         title="Issue Diesel Fuel Voucher"
         locale={locale}
-        autoSaveLabel={lastAutoSaveTime || 'Auto-save enabled'}
+        autoSaveStatus={fuelForm.autoSaveStatus}
+        autoSaveLabel={fuelForm.autoSaveLabel}
+        isSubmitting={fuelForm.isSubmitting}
         onClose={() => setActivePopup(null)}
         onSubmit={() =>
-          void executeCommand(
-            activePage?.actions[0]?.permission || 'fuel.m24-p01.issue',
-            `Fuel Voucher: ${fuelDraft.liters}L for Coach ${fuelDraft.vehiclePlate}`
+          fuelForm.handleSubmit((vals) =>
+            executeCommand(
+              activePage?.actions[0]?.permission || 'fuel.m24-p01.issue',
+              `Fuel Voucher: ${vals.liters}L for Coach ${vals.vehiclePlate}`
+            )
           )
         }
         submitLabel="Authorize Fuel Voucher"
@@ -2578,8 +2816,8 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
             <label htmlFor="popup-fuel-veh" className="block font-semibold mb-1">Coach Plate</label>
             <select
               id="popup-fuel-veh"
-              value={fuelDraft.vehiclePlate}
-              onChange={(e) => updateDraftField('FORM_FUEL_VOUCHER', fuelDefaults, 'vehiclePlate', e.target.value)}
+              value={fuelForm.values.vehiclePlate}
+              onChange={(e) => fuelForm.setField('vehiclePlate', e.target.value)}
               className="erp-input w-full"
             >
               {vehiclesList.map((v) => (
@@ -2588,22 +2826,25 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
             </select>
           </div>
           <div>
-            <label htmlFor="popup-fuel-liters" className="block font-semibold mb-1">Diesel Dispensed (Liters)</label>
+            <label htmlFor="popup-fuel-liters" className="block font-semibold mb-1">Diesel Dispensed (Liters) *</label>
             <input
               id="popup-fuel-liters"
               type="number"
-              value={fuelDraft.liters}
-              onChange={(e) => updateDraftField('FORM_FUEL_VOUCHER', fuelDefaults, 'liters', e.target.value)}
+              value={fuelForm.values.liters}
+              onChange={(e) => fuelForm.setField('liters', e.target.value)}
               className="erp-input w-full tabular-nums"
             />
+            {fuelForm.errors.liters && (
+              <p className="text-xs font-semibold text-[#A12222] mt-1">{fuelForm.errors.liters}</p>
+            )}
           </div>
           <div>
             <label htmlFor="popup-fuel-odo" className="block font-semibold mb-1">Pump Odometer (km)</label>
             <input
               id="popup-fuel-odo"
               type="number"
-              value={fuelDraft.odometerKm}
-              onChange={(e) => updateDraftField('FORM_FUEL_VOUCHER', fuelDefaults, 'odometerKm', e.target.value)}
+              value={fuelForm.values.odometerKm}
+              onChange={(e) => fuelForm.setField('odometerKm', e.target.value)}
               className="erp-input w-full tabular-nums"
             />
           </div>
@@ -2612,8 +2853,8 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
             <input
               id="popup-fuel-station"
               type="text"
-              value={fuelDraft.stationName}
-              onChange={(e) => updateDraftField('FORM_FUEL_VOUCHER', fuelDefaults, 'stationName', e.target.value)}
+              value={fuelForm.values.stationName}
+              onChange={(e) => fuelForm.setField('stationName', e.target.value)}
               className="erp-input w-full"
             />
           </div>
@@ -2625,26 +2866,33 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
         open={activePopup === 'PROMO_CAMPAIGN'}
         title="Publish Promotional Fare Campaign"
         locale={locale}
-        autoSaveLabel={lastAutoSaveTime || 'Auto-save enabled'}
+        autoSaveStatus={promoForm.autoSaveStatus}
+        autoSaveLabel={promoForm.autoSaveLabel}
+        isSubmitting={promoForm.isSubmitting}
         onClose={() => setActivePopup(null)}
         onSubmit={() =>
-          void executeCommand(
-            activePage?.actions[0]?.permission || 'fares.m09-p02.publish',
-            `Published Promo ${promoDraft.code} (${promoDraft.discountPct}%)`
+          promoForm.handleSubmit((vals) =>
+            executeCommand(
+              activePage?.actions[0]?.permission || 'fares.m09-p02.publish',
+              `Published Promo ${vals.code} (${vals.discountPct}%)`
+            )
           )
         }
         submitLabel="Publish Campaign"
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
           <div>
-            <label htmlFor="popup-promo-code" className="block font-semibold mb-1">Promo Code</label>
+            <label htmlFor="popup-promo-code" className="block font-semibold mb-1">Promo Code *</label>
             <input
               id="popup-promo-code"
               type="text"
-              value={promoDraft.code}
-              onChange={(e) => updateDraftField('FORM_PROMO_CAMPAIGN', promoDefaults, 'code', e.target.value)}
+              value={promoForm.values.code}
+              onChange={(e) => promoForm.setField('code', e.target.value)}
               className="erp-input w-full tabular-nums"
             />
+            {promoForm.errors.code && (
+              <p className="text-xs font-semibold text-[#A12222] mt-1">{promoForm.errors.code}</p>
+            )}
           </div>
           <div>
             <label htmlFor="popup-promo-pct" className="block font-semibold mb-1">Discount (%)</label>
@@ -2653,8 +2901,8 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
               type="number"
               min="1"
               max="50"
-              value={promoDraft.discountPct}
-              onChange={(e) => updateDraftField('FORM_PROMO_CAMPAIGN', promoDefaults, 'discountPct', e.target.value)}
+              value={promoForm.values.discountPct}
+              onChange={(e) => promoForm.setField('discountPct', e.target.value)}
               className="erp-input w-full tabular-nums"
             />
           </div>
@@ -2666,12 +2914,16 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
         open={activePopup === 'CORP_ALLOCATION'}
         title="Authorize Corporate Credit / Travel Pass Allocation"
         locale={locale}
-        autoSaveLabel={lastAutoSaveTime || 'Auto-save enabled'}
+        autoSaveStatus={corpForm.autoSaveStatus}
+        autoSaveLabel={corpForm.autoSaveLabel}
+        isSubmitting={corpForm.isSubmitting}
         onClose={() => setActivePopup(null)}
         onSubmit={() =>
-          void executeCommand(
-            activePage?.actions[0]?.permission || 'corporate.m15-p02.allocate-budget',
-            `Allocated ${formatXaf(Number(corpDraft.amountXaf || 0), locale)} for ${corpDraft.accountName}`
+          corpForm.handleSubmit((vals) =>
+            executeCommand(
+              activePage?.actions[0]?.permission || 'corporate.m15-p02.allocate-budget',
+              `Allocated ${formatXaf(Number(vals.amountXaf || 0), locale)} for ${vals.accountName}`
+            )
           )
         }
         submitLabel="Authorize Allocation"
@@ -2681,8 +2933,8 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
             <label htmlFor="popup-corp-acct" className="block font-semibold mb-1">Corporate Client</label>
             <select
               id="popup-corp-acct"
-              value={corpDraft.accountName}
-              onChange={(e) => updateDraftField('FORM_CORP_ALLOCATION', corpDefaults, 'accountName', e.target.value)}
+              value={corpForm.values.accountName}
+              onChange={(e) => corpForm.setField('accountName', e.target.value)}
               className="erp-input w-full"
             >
               {SYNTHETIC_CORPORATE_CLIENTS.map((c) => (
@@ -2691,14 +2943,17 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
             </select>
           </div>
           <div>
-            <label htmlFor="popup-corp-amt" className="block font-semibold mb-1">Credit Allocation (XAF)</label>
+            <label htmlFor="popup-corp-amt" className="block font-semibold mb-1">Credit Allocation (XAF) *</label>
             <input
               id="popup-corp-amt"
               type="number"
-              value={corpDraft.amountXaf}
-              onChange={(e) => updateDraftField('FORM_CORP_ALLOCATION', corpDefaults, 'amountXaf', e.target.value)}
+              value={corpForm.values.amountXaf}
+              onChange={(e) => corpForm.setField('amountXaf', e.target.value)}
               className="erp-input w-full tabular-nums"
             />
+            {corpForm.errors.amountXaf && (
+              <p className="text-xs font-semibold text-[#A12222] mt-1">{corpForm.errors.amountXaf}</p>
+            )}
           </div>
         </div>
       </QuickPopupModal>
@@ -2707,25 +2962,29 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
         open={activePopup === 'QUOTATION_PROFORMA'}
         title="Generate Quotation or Proforma Invoice"
         locale={locale}
-        autoSaveLabel={lastAutoSaveTime || 'Auto-save enabled'}
+        autoSaveStatus={quoteForm.autoSaveStatus}
+        autoSaveLabel={quoteForm.autoSaveLabel}
+        isSubmitting={quoteForm.isSubmitting}
         onClose={() => setActivePopup(null)}
-        onSubmit={() => {
-          const qty = Number(quoteDraft.qty || 1);
-          const unit = Number(quoteDraft.unitPriceXaf || 15000);
-          const isProforma = quoteDraft.docKind === 'PROFORMA_INVOICE';
-          onOpenDocument({
-            kind: isProforma ? 'PROFORMA_INVOICE' : 'QUOTATION',
-            docRef: `${isProforma ? 'PRO' : 'QUO'}-2026-${Date.now().toString().slice(-4)}`,
-            recipientTitle: quoteDraft.recipient,
-            subjectLine: quoteDraft.subject,
-            issueDate: new Date().toISOString().slice(0, 10),
-            validUntilOrPeriod: isProforma ? 'Net 15 Days' : 'Valid 30 Days',
-            lineItems: [
-              { description: quoteDraft.description, qty, unitPriceXaf: unit, totalXaf: qty * unit },
-            ],
-            notes: 'Official QR-authenticated commercial document.',
-          });
-        }}
+        onSubmit={() =>
+          quoteForm.handleSubmit((vals) => {
+            const qty = Number(vals.qty || 1);
+            const unit = Number(vals.unitPriceXaf || 15000);
+            const isProforma = vals.docKind === 'PROFORMA_INVOICE';
+            onOpenDocument({
+              kind: isProforma ? 'PROFORMA_INVOICE' : 'QUOTATION',
+              docRef: `${isProforma ? 'PRO' : 'QUO'}-2026-${Date.now().toString().slice(-4)}`,
+              recipientTitle: vals.recipient,
+              subjectLine: vals.subject,
+              issueDate: new Date().toISOString().slice(0, 10),
+              validUntilOrPeriod: isProforma ? 'Net 15 Days' : 'Valid 30 Days',
+              lineItems: [
+                { description: vals.description, qty, unitPriceXaf: unit, totalXaf: qty * unit },
+              ],
+              notes: 'Official QR-authenticated commercial document.',
+            });
+          })
+        }
         submitLabel="Generate Printable Document"
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
@@ -2733,8 +2992,8 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
             <label htmlFor="popup-q-kind" className="block font-semibold mb-1">Document Type</label>
             <select
               id="popup-q-kind"
-              value={quoteDraft.docKind}
-              onChange={(e) => updateDraftField('FORM_QUOTATION_PROFORMA', quoteDefaults, 'docKind', e.target.value)}
+              value={quoteForm.values.docKind}
+              onChange={(e) => quoteForm.setField('docKind', e.target.value)}
               className="erp-input w-full"
             >
               <option value="QUOTATION">Commercial Quotation (Devis)</option>
@@ -2742,22 +3001,25 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
             </select>
           </div>
           <div>
-            <label htmlFor="popup-q-client" className="block font-semibold mb-1">Client / Recipient</label>
+            <label htmlFor="popup-q-client" className="block font-semibold mb-1">Client / Recipient *</label>
             <input
               id="popup-q-client"
               type="text"
-              value={quoteDraft.recipient}
-              onChange={(e) => updateDraftField('FORM_QUOTATION_PROFORMA', quoteDefaults, 'recipient', e.target.value)}
+              value={quoteForm.values.recipient}
+              onChange={(e) => quoteForm.setField('recipient', e.target.value)}
               className="erp-input w-full"
             />
+            {quoteForm.errors.recipient && (
+              <p className="text-xs font-semibold text-[#A12222] mt-1">{quoteForm.errors.recipient}</p>
+            )}
           </div>
           <div>
             <label htmlFor="popup-q-qty" className="block font-semibold mb-1">Quantity / Seats</label>
             <input
               id="popup-q-qty"
               type="number"
-              value={quoteDraft.qty}
-              onChange={(e) => updateDraftField('FORM_QUOTATION_PROFORMA', quoteDefaults, 'qty', e.target.value)}
+              value={quoteForm.values.qty}
+              onChange={(e) => quoteForm.setField('qty', e.target.value)}
               className="erp-input w-full tabular-nums"
             />
           </div>
@@ -2766,8 +3028,8 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
             <input
               id="popup-q-unit"
               type="number"
-              value={quoteDraft.unitPriceXaf}
-              onChange={(e) => updateDraftField('FORM_QUOTATION_PROFORMA', quoteDefaults, 'unitPriceXaf', e.target.value)}
+              value={quoteForm.values.unitPriceXaf}
+              onChange={(e) => quoteForm.setField('unitPriceXaf', e.target.value)}
               className="erp-input w-full tabular-nums"
             />
           </div>
@@ -2779,36 +3041,46 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
         open={activePopup === 'EXPENSE_CLAIM'}
         title="Submit Expense Advance or Reimbursement"
         locale={locale}
-        autoSaveLabel={lastAutoSaveTime || 'Auto-save enabled'}
+        autoSaveStatus={expenseForm.autoSaveStatus}
+        autoSaveLabel={expenseForm.autoSaveLabel}
+        isSubmitting={expenseForm.isSubmitting}
         onClose={() => setActivePopup(null)}
         onSubmit={() =>
-          void executeCommand(
-            activePage?.actions[0]?.permission || 'expenses.m35-p01.submit',
-            `Expense: ${expenseDraft.description} (${formatXaf(Number(expenseDraft.amountXaf || 0), locale)})`
+          expenseForm.handleSubmit((vals) =>
+            executeCommand(
+              activePage?.actions[0]?.permission || 'expenses.m35-p01.submit',
+              `Expense: ${vals.description} (${formatXaf(Number(vals.amountXaf || 0), locale)})`
+            )
           )
         }
         submitLabel="Submit for Approval"
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
           <div>
-            <label htmlFor="popup-exp-desc" className="block font-semibold mb-1">Description</label>
+            <label htmlFor="popup-exp-desc" className="block font-semibold mb-1">Description *</label>
             <input
               id="popup-exp-desc"
               type="text"
-              value={expenseDraft.description}
-              onChange={(e) => updateDraftField('FORM_EXPENSE_CLAIM', expenseDefaults, 'description', e.target.value)}
+              value={expenseForm.values.description}
+              onChange={(e) => expenseForm.setField('description', e.target.value)}
               className="erp-input w-full"
             />
+            {expenseForm.errors.description && (
+              <p className="text-xs font-semibold text-[#A12222] mt-1">{expenseForm.errors.description}</p>
+            )}
           </div>
           <div>
-            <label htmlFor="popup-exp-amt" className="block font-semibold mb-1">Amount (XAF)</label>
+            <label htmlFor="popup-exp-amt" className="block font-semibold mb-1">Amount (XAF) *</label>
             <input
               id="popup-exp-amt"
               type="number"
-              value={expenseDraft.amountXaf}
-              onChange={(e) => updateDraftField('FORM_EXPENSE_CLAIM', expenseDefaults, 'amountXaf', e.target.value)}
+              value={expenseForm.values.amountXaf}
+              onChange={(e) => expenseForm.setField('amountXaf', e.target.value)}
               className="erp-input w-full tabular-nums"
             />
+            {expenseForm.errors.amountXaf && (
+              <p className="text-xs font-semibold text-[#A12222] mt-1">{expenseForm.errors.amountXaf}</p>
+            )}
           </div>
         </div>
       </QuickPopupModal>
@@ -2817,43 +3089,50 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
         open={activePopup === 'PROJECT_CHARTER'}
         title="Create Capital Project Charter"
         locale={locale}
-        autoSaveLabel={lastAutoSaveTime || 'Auto-save enabled'}
+        autoSaveStatus={charterForm.autoSaveStatus}
+        autoSaveLabel={charterForm.autoSaveLabel}
+        isSubmitting={charterForm.isSubmitting}
         onClose={() => setActivePopup(null)}
-        onSubmit={() => {
-          const budget = Number(charterDraft.budgetXaf || 1000000);
-          onOpenDocument({
-            kind: 'PROJECT_CHARTER',
-            docRef: `PRJ-2026-${Date.now().toString().slice(-3)}`,
-            recipientTitle: charterDraft.projectName,
-            subjectLine: `Capital Project Charter & Expenditure Authorization (${charterDraft.period})`,
-            issueDate: new Date().toISOString().slice(0, 10),
-            validUntilOrPeriod: charterDraft.period,
-            lineItems: [
-              { description: 'Authorized Capital Expenditure Envelope', qty: 1, unitPriceXaf: budget, totalXaf: budget },
-            ],
-            notes: 'Subject to branch inspection and Finance Manager milestone clearance.',
-          });
-        }}
+        onSubmit={() =>
+          charterForm.handleSubmit((vals) => {
+            const budget = Number(vals.budgetXaf || 1000000);
+            onOpenDocument({
+              kind: 'PROJECT_CHARTER',
+              docRef: `PRJ-2026-${Date.now().toString().slice(-3)}`,
+              recipientTitle: vals.projectName,
+              subjectLine: `Capital Project Charter & Expenditure Authorization (${vals.period})`,
+              issueDate: new Date().toISOString().slice(0, 10),
+              validUntilOrPeriod: vals.period,
+              lineItems: [
+                { description: 'Authorized Capital Expenditure Envelope', qty: 1, unitPriceXaf: budget, totalXaf: budget },
+              ],
+              notes: 'Subject to branch inspection and Finance Manager milestone clearance.',
+            });
+          })
+        }
         submitLabel="Create & Print Charter"
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
           <div className="sm:col-span-2">
-            <label htmlFor="popup-prj-name" className="block font-semibold mb-1">Project Title</label>
+            <label htmlFor="popup-prj-name" className="block font-semibold mb-1">Project Title *</label>
             <input
               id="popup-prj-name"
               type="text"
-              value={charterDraft.projectName}
-              onChange={(e) => updateDraftField('FORM_PROJECT_CHARTER', charterDefaults, 'projectName', e.target.value)}
+              value={charterForm.values.projectName}
+              onChange={(e) => charterForm.setField('projectName', e.target.value)}
               className="erp-input w-full"
             />
+            {charterForm.errors.projectName && (
+              <p className="text-xs font-semibold text-[#A12222] mt-1">{charterForm.errors.projectName}</p>
+            )}
           </div>
           <div>
             <label htmlFor="popup-prj-budget" className="block font-semibold mb-1">Allocated Budget (XAF)</label>
             <input
               id="popup-prj-budget"
               type="number"
-              value={charterDraft.budgetXaf}
-              onChange={(e) => updateDraftField('FORM_PROJECT_CHARTER', charterDefaults, 'budgetXaf', e.target.value)}
+              value={charterForm.values.budgetXaf}
+              onChange={(e) => charterForm.setField('budgetXaf', e.target.value)}
               className="erp-input w-full tabular-nums"
             />
           </div>
@@ -2862,8 +3141,8 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
             <input
               id="popup-prj-period"
               type="text"
-              value={charterDraft.period}
-              onChange={(e) => updateDraftField('FORM_PROJECT_CHARTER', charterDefaults, 'period', e.target.value)}
+              value={charterForm.values.period}
+              onChange={(e) => charterForm.setField('period', e.target.value)}
               className="erp-input w-full"
             />
           </div>
@@ -2875,13 +3154,17 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
         open={activePopup === 'SAFETY_UPDATE'}
         title="Record Case or Safety Inspection Update"
         locale={locale}
-        autoSaveLabel={lastAutoSaveTime || 'Auto-save enabled'}
+        autoSaveStatus={safetyForm.autoSaveStatus}
+        autoSaveLabel={safetyForm.autoSaveLabel}
+        isSubmitting={safetyForm.isSubmitting}
         onClose={() => setActivePopup(null)}
         onSubmit={() =>
-          void executeCommand(
-            activePage?.actions[0]?.permission || 'support.m41-p02.resolve',
-            `Case ${safetyDraft.caseRef} Updated`,
-            safetyDraft.note || 'Reviewed'
+          safetyForm.handleSubmit((vals) =>
+            executeCommand(
+              activePage?.actions[0]?.permission || 'support.m41-p02.resolve',
+              `Case ${vals.caseRef} Updated`,
+              vals.note || 'Reviewed'
+            )
           )
         }
         submitLabel="Submit Resolution Update"
@@ -2891,8 +3174,8 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
             <label htmlFor="popup-case-ref" className="block font-semibold mb-1">Case Reference</label>
             <select
               id="popup-case-ref"
-              value={safetyDraft.caseRef}
-              onChange={(e) => updateDraftField('FORM_SAFETY_UPDATE', safetyDefaults, 'caseRef', e.target.value)}
+              value={safetyForm.values.caseRef}
+              onChange={(e) => safetyForm.setField('caseRef', e.target.value)}
               className="erp-input w-full"
             >
               {SYNTHETIC_SUPPORT_CASES.map((cs) => (
@@ -2905,8 +3188,8 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
             <textarea
               id="popup-case-note"
               rows={3}
-              value={safetyDraft.note}
-              onChange={(e) => updateDraftField('FORM_SAFETY_UPDATE', safetyDefaults, 'note', e.target.value)}
+              value={safetyForm.values.note}
+              onChange={(e) => safetyForm.setField('note', e.target.value)}
               className="erp-input w-full"
               placeholder="Enter inspection findings or customer resolution..."
             />

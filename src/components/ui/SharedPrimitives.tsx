@@ -13,11 +13,73 @@ import {
   Check,
   X,
   Building2,
+  Loader2,
+  Clock,
+  CloudOff,
+  Disc,
+  DoorOpen,
+  LayoutGrid,
+  List,
 } from 'lucide-react';
 import { LocaleCode, formatDoualaDateTime, formatXaf, t } from '../../i18n/translations';
+import { BackendConnectionStatus } from '../../api/erpClient';
+import { AutoSaveStatus, useAutoSaveForm } from '../../hooks/useAutoSaveForm';
 import { QrCodeDisplay } from './QrCodeDisplay';
 
 export type SemanticTone = 'success' | 'warning' | 'danger' | 'info' | 'neutral';
+
+export const AutoSaveStatusIndicator: React.FC<{
+  status?: AutoSaveStatus;
+  label?: string;
+}> = ({ status = 'idle', label }) => {
+  if (!label && status === 'idle') return null;
+
+  const text =
+    label ||
+    (status === 'saving'
+      ? 'Auto-saving draft...'
+      : status === 'pending'
+      ? 'Unsaved changes...'
+      : status === 'saved'
+      ? 'Auto-saved'
+      : status === 'offline_cached'
+      ? 'Saved offline'
+      : status === 'error'
+      ? 'Auto-save failed'
+      : 'Auto-save ready');
+
+  const colorCls =
+    status === 'error'
+      ? 'text-[#A12222]'
+      : status === 'offline_cached' || status === 'pending'
+      ? 'text-[#7A4600]'
+      : status === 'saving'
+      ? 'text-[#17446B]'
+      : status === 'saved'
+      ? 'text-[#176448]'
+      : 'text-[#465A69]';
+
+  return (
+    <span
+      role="status"
+      aria-live="polite"
+      className={`inline-flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap ${colorCls}`}
+    >
+      {status === 'saving' ? (
+        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+      ) : status === 'pending' ? (
+        <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+      ) : status === 'offline_cached' ? (
+        <CloudOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+      ) : status === 'error' ? (
+        <XCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+      ) : (
+        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+      )}
+      <span>{text}</span>
+    </span>
+  );
+};
 
 export const StatusLabel: React.FC<{
   tone: SemanticTone;
@@ -277,6 +339,68 @@ export const ConfirmActionDialog: React.FC<{
   );
 };
 
+interface CoachSeatMeta {
+  code: string;
+  seatNum: number;
+  row: number;
+  col: 'A' | 'B' | 'C' | 'D' | 'E';
+  positionLabel: string;
+}
+
+function build70SeaterCoachDeck(totalSeats: number): {
+  regularRows: CoachSeatMeta[][];
+  rearBench: CoachSeatMeta[];
+  allSeats: CoachSeatMeta[];
+} {
+  const effectiveSeats = totalSeats > 0 ? totalSeats : 70;
+  const cols: ('A' | 'B' | 'C' | 'D' | 'E')[] = ['A', 'B', 'C', 'D', 'E'];
+  const totalRows = Math.ceil(effectiveSeats / 5);
+  const allSeats: CoachSeatMeta[] = [];
+  const regularRows: CoachSeatMeta[][] = [];
+  let rearBench: CoachSeatMeta[] = [];
+
+  const getPositionLabel = (row: number, col: 'A' | 'B' | 'C' | 'D' | 'E', isRearBench: boolean) => {
+    if (isRearBench) {
+      if (col === 'A') return 'Rear Bench · Left Window';
+      if (col === 'E') return 'Rear Bench · Right Window';
+      if (col === 'C') return 'Rear Bench · Center';
+      return 'Rear Bench';
+    }
+    if (col === 'A') return 'Left Window';
+    if (col === 'B') return 'Left Aisle';
+    if (col === 'C') return 'Right Aisle';
+    if (col === 'D') return 'Right Middle';
+    return 'Right Window';
+  };
+
+  let seatNum = 1;
+  for (let r = 1; r <= totalRows; r++) {
+    const isLastFullBench = r === totalRows && effectiveSeats - allSeats.length === 5;
+    const rowSeats: CoachSeatMeta[] = [];
+    for (const c of cols) {
+      if (allSeats.length < effectiveSeats) {
+        const code = `${String(r).padStart(2, '0')}${c}`;
+        const meta: CoachSeatMeta = {
+          code,
+          seatNum: seatNum++,
+          row: r,
+          col: c,
+          positionLabel: getPositionLabel(r, c, isLastFullBench),
+        };
+        rowSeats.push(meta);
+        allSeats.push(meta);
+      }
+    }
+    if (isLastFullBench) {
+      rearBench = rowSeats;
+    } else {
+      regularRows.push(rowSeats);
+    }
+  }
+
+  return { regularRows, rearBench, allSeats };
+}
+
 export const SeatMapAndList: React.FC<{
   totalSeats: number;
   occupiedSeats: string[];
@@ -286,16 +410,10 @@ export const SeatMapAndList: React.FC<{
   onSelectSeat: (seat: string) => void;
 }> = ({ totalSeats, occupiedSeats, heldSeats, blockedSeats, selectedSeat, onSelectSeat }) => {
   const [mode, setMode] = React.useState<'GRID' | 'LIST'>('GRID');
-  const rows = Math.ceil(totalSeats / 4);
-  const cols = ['A', 'B', 'C', 'D'];
-  const allSeats: string[] = [];
-  for (let r = 1; r <= rows; r++) {
-    for (const c of cols) {
-      if (allSeats.length < totalSeats) {
-        allSeats.push(`${String(r).padStart(2, '0')}${c}`);
-      }
-    }
-  }
+  const { regularRows, rearBench, allSeats } = React.useMemo(
+    () => build70SeaterCoachDeck(totalSeats),
+    [totalSeats]
+  );
 
   const getSeatState = (seat: string) => {
     if (occupiedSeats.includes(seat)) return 'SOLD';
@@ -305,81 +423,233 @@ export const SeatMapAndList: React.FC<{
     return 'AVAILABLE';
   };
 
+  const availableCount = allSeats.filter((s) => {
+    const st = getSeatState(s.code);
+    return st === 'AVAILABLE' || st === 'SELECTED';
+  }).length;
+
+  const selectedMeta = allSeats.find((s) => s.code === selectedSeat);
+
+  const renderSeatButton = (seat: CoachSeatMeta) => {
+    const st = getSeatState(seat.code);
+    const disabled = st === 'SOLD' || st === 'HELD' || st === 'BLOCKED';
+    const bodyCls =
+      st === 'SELECTED'
+        ? 'bg-[#17446B] text-white border-[#123653]'
+        : st === 'SOLD'
+        ? 'bg-[#E2E8F0] text-[#475569] border-[#CBD5E1] cursor-not-allowed'
+        : st === 'HELD'
+        ? 'bg-[#FFF4DB] text-[#7A4600] border-[#D97706] cursor-not-allowed'
+        : st === 'BLOCKED'
+        ? 'bg-[#FCECEC] text-[#A12222] border-[#DC2626] cursor-not-allowed'
+        : 'bg-white text-[#172B3A] border-[#CBD5E1] hover:bg-[#EAF2FA] hover:border-[#17446B]';
+    const headrestCls =
+      st === 'SELECTED'
+        ? 'bg-[#0F2D48]'
+        : st === 'SOLD'
+        ? 'bg-[#CBD5E1]'
+        : st === 'HELD'
+        ? 'bg-[#F59E0B]'
+        : st === 'BLOCKED'
+        ? 'bg-[#EF4444]'
+        : 'bg-[#DCE5EE]';
+    const subTextCls =
+      st === 'SELECTED'
+        ? 'text-[#E2E8F0]'
+        : st === 'SOLD'
+        ? 'text-[#64748B]'
+        : st === 'HELD'
+        ? 'text-[#7A4600]'
+        : st === 'BLOCKED'
+        ? 'text-[#A12222]'
+        : 'text-[#465A69]';
+
+    return (
+      <button
+        key={seat.code}
+        type="button"
+        disabled={disabled}
+        aria-pressed={st === 'SELECTED'}
+        onClick={() => onSelectSeat(seat.code)}
+        aria-label={`Seat ${seat.code} number ${seat.seatNum}, Row ${String(seat.row).padStart(2, '0')} ${seat.positionLabel}, ${st}`}
+        title={`Seat ${seat.code} (#${seat.seatNum}) · ${seat.positionLabel} · ${st}`}
+        className={`w-full min-h-[46px] sm:min-h-[50px] border rounded-[6px] flex flex-col justify-between overflow-hidden transition-colors focus-visible:outline-2 focus-visible:outline-[#245E9B] ${bodyCls}`}
+      >
+        <span className={`block w-full h-[5px] ${headrestCls}`} aria-hidden="true" />
+        <span className="flex flex-col items-center justify-center py-[3px] px-[2px] leading-tight">
+          <span className="text-[12px] sm:text-[13px] font-bold tabular-nums">{seat.code}</span>
+          <span className={`text-[10px] sm:text-[11px] font-medium tabular-nums ${subTextCls}`}>
+            #{seat.seatNum}
+          </span>
+        </span>
+      </button>
+    );
+  };
+
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-3 text-xs text-[#465A69]">
-          <span>Available</span>
-          <span className="font-semibold text-[#17446B]">Selected: {selectedSeat}</span>
-          <span className="text-[#7A4600]">Held ({heldSeats.length})</span>
-          <span>Sold ({occupiedSeats.length})</span>
-          <span className="text-[#A12222]">Blocked ({blockedSeats.length})</span>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[12px] sm:text-[13px] text-[#465A69]">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-3.5 h-3.5 rounded-[3px] bg-white border border-[#CBD5E1] inline-block" aria-hidden="true" />
+            <span>Open ({availableCount})</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5 font-semibold text-[#17446B]">
+            <span className="w-3.5 h-3.5 rounded-[3px] bg-[#17446B] border border-[#123653] inline-block" aria-hidden="true" />
+            <span>Selected</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5 text-[#7A4600]">
+            <span className="w-3.5 h-3.5 rounded-[3px] bg-[#FFF4DB] border border-[#D97706] inline-block" aria-hidden="true" />
+            <span>Held ({heldSeats.length})</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5 text-[#475569]">
+            <span className="w-3.5 h-3.5 rounded-[3px] bg-[#E2E8F0] border border-[#CBD5E1] inline-block" aria-hidden="true" />
+            <span>Sold ({occupiedSeats.length})</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5 text-[#A12222]">
+            <span className="w-3.5 h-3.5 rounded-[3px] bg-[#FCECEC] border border-[#DC2626] inline-block" aria-hidden="true" />
+            <span>Blocked ({blockedSeats.length})</span>
+          </span>
         </div>
-        <div className="flex gap-1 bg-[#EDF2F6] p-1 rounded-[6px] border border-[#D6DFE7]">
+        <div className="flex gap-1 bg-[#EDF2F6] p-[4px] rounded-[6px] border border-[#D6DFE7] shrink-0">
           <button
             type="button"
             onClick={() => setMode('GRID')}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-[4px] min-h-[38px] ${
+            className={`px-3 py-1.5 text-[12px] sm:text-[13px] font-semibold rounded-[4px] min-h-[38px] inline-flex items-center gap-1.5 whitespace-nowrap ${
               mode === 'GRID' ? 'bg-white text-[#172B3A]' : 'text-[#465A69]'
             }`}
           >
-            Seat Map
+            <LayoutGrid className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Bus Deck</span>
           </button>
           <button
             type="button"
             onClick={() => setMode('LIST')}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-[4px] min-h-[38px] ${
+            className={`px-3 py-1.5 text-[12px] sm:text-[13px] font-semibold rounded-[4px] min-h-[38px] inline-flex items-center gap-1.5 whitespace-nowrap ${
               mode === 'LIST' ? 'bg-white text-[#172B3A]' : 'text-[#465A69]'
             }`}
           >
-            List View
+            <List className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>List View</span>
           </button>
         </div>
       </div>
 
+      <div className="bg-[#EAF2FA] border border-[#B8CFE3] rounded-[6px] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[13px] sm:text-[14px]">
+        <div className="font-semibold text-[#172B3A]">
+          Selected: <span className="tabular-nums font-bold text-[#17446B]">{selectedSeat}</span>
+          {selectedMeta && (
+            <span className="text-[#465A69] font-normal">
+              {' '}· #{selectedMeta.seatNum} · Row {String(selectedMeta.row).padStart(2, '0')} · {selectedMeta.positionLabel}
+            </span>
+          )}
+        </div>
+        <div className="text-[12px] sm:text-[13px] text-[#465A69] tabular-nums">
+          {allSeats.length}-Seater Coach (2+3 Deck)
+        </div>
+      </div>
+
       {mode === 'GRID' ? (
-        <div className="grid grid-cols-4 gap-2 max-h-72 overflow-y-auto p-2 bg-[#F6F8FA] border border-[#D6DFE7] rounded-[6px]">
-          {allSeats.map((seat) => {
-            const st = getSeatState(seat);
-            const disabled = st === 'SOLD' || st === 'HELD' || st === 'BLOCKED';
-            const cls =
-              st === 'SELECTED'
-                ? 'bg-[#17446B] text-white border-[#17446B]'
-                : st === 'SOLD'
-                ? 'bg-[#E8EDF1] text-[#657583] border-[#D6DFE7] cursor-not-allowed'
-                : st === 'HELD'
-                ? 'bg-[#FFF4DB] text-[#7A4600] border-[#E8CF96] cursor-not-allowed'
-                : st === 'BLOCKED'
-                ? 'bg-[#FCECEC] text-[#A12222] border-[#E8B8B8] cursor-not-allowed'
-                : 'bg-white text-[#172B3A] border-[#D6DFE7] hover:bg-[#EAF2FA]';
-            return (
-              <button
-                key={seat}
-                type="button"
-                disabled={disabled}
-                onClick={() => onSelectSeat(seat)}
-                aria-label={`Seat ${seat} status ${st}`}
-                className={`min-h-[48px] border rounded-[6px] text-xs font-semibold tabular-nums flex flex-col items-center justify-center ${cls}`}
-              >
-                <span>{seat}</span>
-              </button>
-            );
-          })}
+        <div className="max-h-[460px] sm:max-h-[540px] overflow-y-auto p-[4px] sm:p-[8px] bg-[#EDF2F6] border border-[#D6DFE7] rounded-[10px]">
+          <div className="max-w-[560px] mx-auto bg-[#FFFFFF] border-2 border-[#94A3B8] rounded-t-[20px] rounded-b-[12px] p-[8px] sm:p-[14px] space-y-2.5">
+            {/* Curved Coach Nose / Windshield */}
+            <div className="border-b-2 border-[#CBD5E1] pb-2 text-center text-[11px] sm:text-[12px] font-semibold uppercase tracking-wide text-[#465A69]">
+              Front Windshield · Direction of Travel
+            </div>
+
+            {/* Driver Cockpit (Left) + Front Boarding Door (Right) */}
+            <div className="grid grid-cols-[minmax(0,2fr)_20px_minmax(0,3fr)] sm:grid-cols-[minmax(0,2fr)_32px_minmax(0,3fr)] gap-[4px] sm:gap-[8px] items-stretch pb-2 border-b border-[#D6DFE7]">
+              <div className="bg-[#E2E8F0] border border-[#CBD5E1] rounded-[6px] px-2 py-2 flex items-center justify-center gap-1.5 text-[11px] sm:text-[12px] font-bold text-[#172B3A]">
+                <Disc className="w-4 h-4 text-[#17446B] shrink-0" aria-hidden="true" />
+                <span>Driver Cab</span>
+              </div>
+              <div className="flex items-center justify-center text-[10px] font-semibold text-[#64748B]" aria-hidden="true">
+                |
+              </div>
+              <div className="bg-[#EDF2F6] border border-dashed border-[#94A3B8] rounded-[6px] px-2 py-2 flex items-center justify-center gap-1.5 text-[11px] sm:text-[12px] font-semibold text-[#172B3A]">
+                <DoorOpen className="w-4 h-4 text-[#17446B] shrink-0" aria-hidden="true" />
+                <span>Front Entry Door &amp; Host</span>
+              </div>
+            </div>
+
+            {/* Column Guide (Left Window/Aisle | Center Walkway | Right Aisle/Middle/Window) */}
+            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_20px_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)] sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_32px_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)] gap-[4px] sm:gap-[8px] text-center text-[10px] sm:text-[11px] font-semibold text-[#465A69] pb-0.5">
+              <span>A · Win</span>
+              <span>B</span>
+              <span className="text-[#64748B]">Row</span>
+              <span>C</span>
+              <span>D</span>
+              <span>E · Win</span>
+            </div>
+
+            {/* Rows 01–13 in authentic 2 + Aisle + 3 configuration */}
+            <div className="space-y-[5px] sm:space-y-[7px]">
+              {regularRows.map((rowSeats, idx) => {
+                const rowNum = rowSeats[0]?.row ?? idx + 1;
+                const leftSeats = rowSeats.slice(0, 2);
+                const rightSeats = rowSeats.slice(2, 5);
+                return (
+                  <React.Fragment key={`coach-row-${rowNum}`}>
+                    <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_20px_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)] sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_32px_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)] gap-[4px] sm:gap-[8px] items-center">
+                      {leftSeats.map((s) => renderSeatButton(s))}
+                      {leftSeats.length < 2 && <div />}
+                      <div className="text-center text-[11px] sm:text-[12px] font-bold tabular-nums text-[#64748B] bg-[#F8FAFC] rounded-[4px] py-1">
+                        {String(rowNum).padStart(2, '0')}
+                      </div>
+                      {rightSeats.map((s) => renderSeatButton(s))}
+                    </div>
+
+                    {/* Mid-Cabin Exit Door corridor after Row 07 */}
+                    {rowNum === 7 && (
+                      <div className="grid grid-cols-[minmax(0,2fr)_20px_minmax(0,3fr)] sm:grid-cols-[minmax(0,2fr)_32px_minmax(0,3fr)] gap-[4px] sm:gap-[8px] items-center py-1">
+                        <div className="h-[1px] bg-[#D6DFE7]" />
+                        <div className="text-center text-[10px] text-[#64748B] font-semibold">···</div>
+                        <div className="bg-[#EDF2F6] border border-dashed border-[#94A3B8] rounded-[4px] px-2 py-1 flex items-center justify-center gap-1.5 text-[11px] font-semibold text-[#465A69]">
+                          <DoorOpen className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>Middle Exit Door</span>
+                        </div>
+                      </div>
+                    )}
+                  </React.Fragment>
+                );
+              })}
+
+              {/* Row 14: Continuous 5-Seat Rear Bench */}
+              {rearBench.length > 0 && (
+                <div className="pt-2 border-t border-[#D6DFE7] space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-semibold text-[#465A69]">
+                    <span>Row {String(rearBench[0].row).padStart(2, '0')} · Full Rear 5-Seat Bench</span>
+                    <span className="tabular-nums">#{rearBench[0].seatNum}–#{rearBench[rearBench.length - 1].seatNum}</span>
+                  </div>
+                  <div className="grid grid-cols-5 gap-[4px] sm:gap-[8px]">
+                    {rearBench.map((s) => renderSeatButton(s))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="pt-2 border-t border-[#CBD5E1] text-center text-[11px] font-medium text-[#465A69]">
+              Rear Luggage Bulkhead · {allSeats.length} Passenger Seats
+            </div>
+          </div>
         </div>
       ) : (
         <div className="max-h-72 overflow-y-auto border border-[#D6DFE7] rounded-[6px] divide-y divide-[#EDF2F6]">
           {allSeats.map((seat) => {
-            const st = getSeatState(seat);
+            const st = getSeatState(seat.code);
             const disabled = st === 'SOLD' || st === 'HELD' || st === 'BLOCKED';
             return (
-              <div key={seat} className="flex items-center justify-between px-3 py-2 text-sm bg-white">
-                <span className="tabular-nums font-semibold">Seat {seat}</span>
-                <div className="flex items-center gap-3">
+              <div key={seat.code} className="flex items-center justify-between px-3 py-2 text-sm bg-white gap-2">
+                <div className="min-w-0">
+                  <span className="tabular-nums font-semibold">Seat {seat.code} (#{seat.seatNum})</span>
+                  <span className="text-xs text-[#465A69] ml-2">Row {String(seat.row).padStart(2, '0')} · {seat.positionLabel}</span>
+                </div>
+                <div className="flex items-center gap-3 shrink-0">
                   <span className="text-[#465A69] text-xs">{st}</span>
                   <button
                     type="button"
                     disabled={disabled}
-                    onClick={() => onSelectSeat(seat)}
+                    onClick={() => onSelectSeat(seat.code)}
                     className="px-3 py-1 min-h-[40px] border border-[#D6DFE7] rounded-[4px] font-semibold text-xs disabled:opacity-50"
                   >
                     Select
@@ -709,14 +979,42 @@ export const AgencyLetterheadConfigModal: React.FC<{
   open: boolean;
   config: AgencyLetterheadConfig;
   locale: LocaleCode;
+  backendStatus?: BackendConnectionStatus;
+  isOffline?: boolean;
+  onSyncDraft?: (formKey: string, values: Record<string, string>) => void;
   onClose: () => void;
   onSave: (next: AgencyLetterheadConfig) => void;
-}> = ({ open, config, locale, onClose, onSave }) => {
-  const [form, setForm] = React.useState<AgencyLetterheadConfig>(config);
+}> = ({
+  open,
+  config,
+  locale,
+  backendStatus = 'UNAVAILABLE_IN_PREVIEW',
+  isOffline = false,
+  onSyncDraft,
+  onClose,
+  onSave,
+}) => {
+  const letterheadForm = useAutoSaveForm<Record<keyof AgencyLetterheadConfig, string>>({
+    formKey: 'FORM_AGENCY_LETTERHEAD',
+    initialValues: { ...config },
+    moduleId: 'M43',
+    backendStatus,
+    isOffline,
+    enabled: open,
+    onSyncDraft: (key, vals) => {
+      onSyncDraft?.(key, vals);
+      onSave(vals as unknown as AgencyLetterheadConfig);
+    },
+  });
+
+  const form = letterheadForm.values as unknown as AgencyLetterheadConfig;
 
   React.useEffect(() => {
-    setForm(config);
-  }, [config, open]);
+    if (open) {
+      letterheadForm.resetForm({ ...config }, { silent: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   if (!open) return null;
 
@@ -731,22 +1029,28 @@ export const AgencyLetterheadConfigModal: React.FC<{
       className="fixed inset-0 bg-[#172B3A]/40 z-50 flex items-center justify-center p-4"
     >
       <div className="bg-white border border-[#D6DFE7] rounded-[12px] max-w-4xl w-full p-6 space-y-5 max-h-[92vh] overflow-y-auto">
-        <div className="flex items-center justify-between border-b border-[#EDF2F6] pb-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F6] pb-3">
           <div className="flex items-center gap-2.5">
             <Building2 className="w-6 h-6 text-[#17446B]" aria-hidden="true" />
             <h2 id="letterhead-modal-title" className="text-xl font-bold text-[#172B3A]">
-              Agency Letterhead, Logo, Stamp & Signature Setup
+              Agency Letterhead, Logo, Stamp &amp; Signature Setup
             </h2>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close modal"
-            className="erp-btn-secondary min-h-[40px] px-3 inline-flex items-center gap-1.5"
-          >
-            <X className="w-4 h-4" aria-hidden="true" />
-            <span>Close</span>
-          </button>
+          <div className="flex items-center gap-3">
+            <AutoSaveStatusIndicator
+              status={letterheadForm.autoSaveStatus}
+              label={letterheadForm.autoSaveLabel}
+            />
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close modal"
+              className="erp-btn-secondary min-h-[40px] px-3 inline-flex items-center gap-1.5"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+              <span>Close</span>
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
@@ -761,14 +1065,14 @@ export const AgencyLetterheadConfigModal: React.FC<{
                 className="sr-only"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
-                  if (file) readFileAsDataUrl(file, (logoUrl) => setForm((p) => ({ ...p, logoUrl })));
+                  if (file) readFileAsDataUrl(file, (logoUrl) => letterheadForm.setField('logoUrl', logoUrl));
                 }}
               />
             </label>
             {form.logoUrl && (
               <button
                 type="button"
-                onClick={() => setForm((p) => ({ ...p, logoUrl: '' }))}
+                onClick={() => letterheadForm.setField('logoUrl', '')}
                 className="text-xs text-[#A12222] font-semibold inline-flex items-center gap-1"
               >
                 <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -788,14 +1092,14 @@ export const AgencyLetterheadConfigModal: React.FC<{
                 className="sr-only"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
-                  if (file) readFileAsDataUrl(file, (stampUrl) => setForm((p) => ({ ...p, stampUrl })));
+                  if (file) readFileAsDataUrl(file, (stampUrl) => letterheadForm.setField('stampUrl', stampUrl));
                 }}
               />
             </label>
             {form.stampUrl && (
               <button
                 type="button"
-                onClick={() => setForm((p) => ({ ...p, stampUrl: '' }))}
+                onClick={() => letterheadForm.setField('stampUrl', '')}
                 className="text-xs text-[#A12222] font-semibold inline-flex items-center gap-1"
               >
                 <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -815,14 +1119,14 @@ export const AgencyLetterheadConfigModal: React.FC<{
                 className="sr-only"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
-                  if (file) readFileAsDataUrl(file, (signatureUrl) => setForm((p) => ({ ...p, signatureUrl })));
+                  if (file) readFileAsDataUrl(file, (signatureUrl) => letterheadForm.setField('signatureUrl', signatureUrl));
                 }}
               />
             </label>
             {form.signatureUrl && (
               <button
                 type="button"
-                onClick={() => setForm((p) => ({ ...p, signatureUrl: '' }))}
+                onClick={() => letterheadForm.setField('signatureUrl', '')}
                 className="text-xs text-[#A12222] font-semibold inline-flex items-center gap-1"
               >
                 <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -839,7 +1143,7 @@ export const AgencyLetterheadConfigModal: React.FC<{
               id="agency-name"
               type="text"
               value={form.agencyName}
-              onChange={(e) => setForm({ ...form, agencyName: e.target.value })}
+              onChange={(e) => letterheadForm.setField('agencyName', e.target.value)}
               className="erp-input w-full"
             />
           </div>
@@ -849,7 +1153,7 @@ export const AgencyLetterheadConfigModal: React.FC<{
               id="agency-slogan"
               type="text"
               value={form.slogan}
-              onChange={(e) => setForm({ ...form, slogan: e.target.value })}
+              onChange={(e) => letterheadForm.setField('slogan', e.target.value)}
               className="erp-input w-full"
             />
           </div>
@@ -859,7 +1163,7 @@ export const AgencyLetterheadConfigModal: React.FC<{
               id="agency-niu"
               type="text"
               value={form.niuTaxId}
-              onChange={(e) => setForm({ ...form, niuTaxId: e.target.value })}
+              onChange={(e) => letterheadForm.setField('niuTaxId', e.target.value)}
               className="erp-input w-full tabular-nums"
             />
           </div>
@@ -869,7 +1173,7 @@ export const AgencyLetterheadConfigModal: React.FC<{
               id="agency-rccm"
               type="text"
               value={form.rccmNumber}
-              onChange={(e) => setForm({ ...form, rccmNumber: e.target.value })}
+              onChange={(e) => letterheadForm.setField('rccmNumber', e.target.value)}
               className="erp-input w-full tabular-nums"
             />
           </div>
@@ -879,7 +1183,7 @@ export const AgencyLetterheadConfigModal: React.FC<{
               id="agency-pobox"
               type="text"
               value={form.poBox}
-              onChange={(e) => setForm({ ...form, poBox: e.target.value })}
+              onChange={(e) => letterheadForm.setField('poBox', e.target.value)}
               className="erp-input w-full"
             />
           </div>
@@ -889,7 +1193,7 @@ export const AgencyLetterheadConfigModal: React.FC<{
               id="agency-city"
               type="text"
               value={form.city}
-              onChange={(e) => setForm({ ...form, city: e.target.value })}
+              onChange={(e) => letterheadForm.setField('city', e.target.value)}
               className="erp-input w-full"
             />
           </div>
@@ -899,7 +1203,7 @@ export const AgencyLetterheadConfigModal: React.FC<{
               id="agency-phone"
               type="text"
               value={form.phone}
-              onChange={(e) => setForm({ ...form, phone: e.target.value })}
+              onChange={(e) => letterheadForm.setField('phone', e.target.value)}
               className="erp-input w-full tabular-nums"
             />
           </div>
@@ -909,7 +1213,7 @@ export const AgencyLetterheadConfigModal: React.FC<{
               id="agency-email"
               type="email"
               value={form.email}
-              onChange={(e) => setForm({ ...form, email: e.target.value })}
+              onChange={(e) => letterheadForm.setField('email', e.target.value)}
               className="erp-input w-full"
             />
           </div>
@@ -919,7 +1223,7 @@ export const AgencyLetterheadConfigModal: React.FC<{
               id="agency-stamp"
               type="text"
               value={form.stampText}
-              onChange={(e) => setForm({ ...form, stampText: e.target.value })}
+              onChange={(e) => letterheadForm.setField('stampText', e.target.value)}
               className="erp-input w-full"
             />
           </div>
@@ -929,7 +1233,7 @@ export const AgencyLetterheadConfigModal: React.FC<{
               id="agency-sig"
               type="text"
               value={form.signatureName}
-              onChange={(e) => setForm({ ...form, signatureName: e.target.value })}
+              onChange={(e) => letterheadForm.setField('signatureName', e.target.value)}
               className="erp-input w-full"
             />
           </div>
@@ -939,7 +1243,7 @@ export const AgencyLetterheadConfigModal: React.FC<{
               id="agency-sig-title"
               type="text"
               value={form.signatureTitle}
-              onChange={(e) => setForm({ ...form, signatureTitle: e.target.value })}
+              onChange={(e) => letterheadForm.setField('signatureTitle', e.target.value)}
               className="erp-input w-full"
             />
           </div>
@@ -968,9 +1272,12 @@ export const AgencyLetterheadConfigModal: React.FC<{
           </button>
           <button
             type="button"
+            disabled={letterheadForm.isSubmitting}
             onClick={() => {
-              onSave(form);
-              onClose();
+              void letterheadForm.handleSubmit((vals) => {
+                onSave(vals as unknown as AgencyLetterheadConfig);
+                onClose();
+              });
             }}
             className="erp-btn-primary inline-flex items-center gap-2"
           >
@@ -989,10 +1296,23 @@ export const QuickPopupModal: React.FC<{
   locale: LocaleCode;
   children: React.ReactNode;
   onClose: () => void;
-  onSubmit: () => void;
+  onSubmit: () => boolean | Promise<boolean> | void;
   submitLabel?: string;
   autoSaveLabel?: string;
-}> = ({ open, title, locale, children, onClose, onSubmit, submitLabel = 'Confirm & Submit', autoSaveLabel }) => {
+  autoSaveStatus?: AutoSaveStatus;
+  isSubmitting?: boolean;
+}> = ({
+  open,
+  title,
+  locale,
+  children,
+  onClose,
+  onSubmit,
+  submitLabel = 'Confirm & Submit',
+  autoSaveLabel,
+  autoSaveStatus = 'idle',
+  isSubmitting = false,
+}) => {
   if (!open) return null;
 
   return (
@@ -1003,18 +1323,15 @@ export const QuickPopupModal: React.FC<{
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 bg-[#172B3A]/40 z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 bg-[#172B3A]/40 z-50 flex items-center justify-center p-2.5 sm:p-4"
     >
-      <div className="bg-white border border-[#D6DFE7] rounded-[12px] max-w-2xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+      <div className="bg-white border border-[#D6DFE7] rounded-[12px] max-w-2xl w-full p-4 sm:p-6 space-y-4 max-h-[92vh] overflow-y-auto">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F6] pb-3">
           <h2 id="quick-popup-title" className="text-xl font-bold text-[#172B3A]">
             {title}
           </h2>
-          {autoSaveLabel && (
-            <span className="text-xs font-semibold text-[#176448] inline-flex items-center gap-1">
-              <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-              <span>{autoSaveLabel}</span>
-            </span>
+          {(autoSaveLabel || autoSaveStatus !== 'idle') && (
+            <AutoSaveStatusIndicator status={autoSaveStatus} label={autoSaveLabel} />
           )}
         </div>
         <div className="space-y-4">{children}</div>
@@ -1025,13 +1342,20 @@ export const QuickPopupModal: React.FC<{
           </button>
           <button
             type="button"
-            onClick={() => {
-              onSubmit();
-              onClose();
+            disabled={isSubmitting}
+            onClick={async () => {
+              const res = await onSubmit();
+              if (res !== false) {
+                onClose();
+              }
             }}
             className="erp-btn-primary inline-flex items-center gap-2"
           >
-            <Check className="w-4 h-4" aria-hidden="true" />
+            {isSubmitting ? (
+              <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <Check className="w-4 h-4" aria-hidden="true" />
+            )}
             <span>{submitLabel}</span>
           </button>
         </div>
