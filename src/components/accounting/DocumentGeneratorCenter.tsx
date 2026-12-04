@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import {
   ComputedSyscohadaStatements,
+  JOURNAL_CODE_LABELS,
+  JournalCode,
   ProjectionMonthRow,
   SyscohadaGlAccount,
   SyscohadaJournalEntry,
@@ -27,14 +29,20 @@ import {
   buildTrialBalancePdfDocument,
   buildTvaDeclarationPdfDocument,
   downloadStandalonePrintableDocument,
+  exportDocumentPayloadToCsv,
+  exportDocumentPayloadToXlsx,
+  exportLedgerJournalsToCsv,
+  exportLedgerJournalsToXlsx,
   generateBrandedPdf,
-} from '../../services/documentGeneratorService';
+} from '../../services/accounting/DocumentGenerator';
 import {
   BookOpen,
   CheckCircle2,
   Download,
   Eye,
   FileCheck2,
+  FileDown,
+  FileSpreadsheet,
   FileText,
   Printer,
   Search,
@@ -81,6 +89,10 @@ export const DocumentGeneratorCenter: React.FC<DocumentGeneratorCenterProps> = (
   const [includeQrCode, setIncludeQrCode] = useState(true);
   const [pageBreakBetweenTables, setPageBreakBetweenTables] = useState(true);
   const [glAccountFilter, setGlAccountFilter] = useState<string>('ALL');
+  const [exportJournalCode, setExportJournalCode] = useState<JournalCode | 'ALL'>('ALL');
+  const [exportDateFrom, setExportDateFrom] = useState<string>('2026-01-01');
+  const [exportDateTo, setExportDateTo] = useState<string>('2026-12-31');
+  const [includeUnpostedExport, setIncludeUnpostedExport] = useState<boolean>(false);
   const [voucherSearch, setVoucherSearch] = useState<string>('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [banner, setBanner] = useState<{ tone: 'success' | 'info' | 'warning'; text: string } | null>(null);
@@ -217,6 +229,56 @@ export const DocumentGeneratorCenter: React.FC<DocumentGeneratorCenterProps> = (
     }
   };
 
+  const handleExportReportXlsx = (doc: DocumentTemplatePayload) => {
+    const rec = exportDocumentPayloadToXlsx(doc, letterhead);
+    onDocumentGenerated(rec);
+    setBanner({
+      tone: 'success',
+      text: `Classeur Excel (.xlsx) généré : ${rec.docRef}.xlsx (empreinte ${rec.fingerprint}) pour analyse et audit externe.`,
+    });
+  };
+
+  const handleExportReportCsv = (doc: DocumentTemplatePayload) => {
+    const rec = exportDocumentPayloadToCsv(doc, letterhead);
+    onDocumentGenerated(rec);
+    setBanner({
+      tone: 'info',
+      text: `Fichier CSV UTF-8 téléchargé : ${rec.docRef}.csv (empreinte ${rec.fingerprint}).`,
+    });
+  };
+
+  const handleExportLedgerXlsx = () => {
+    const rec = exportLedgerJournalsToXlsx(accounts, journals, letterhead, {
+      dateFrom: exportDateFrom,
+      dateTo: exportDateTo,
+      accountCode: glAccountFilter,
+      journalCode: exportJournalCode,
+      includeUnposted: includeUnpostedExport,
+      periodLabel: `${exportDateFrom} au ${exportDateTo}`,
+    });
+    onDocumentGenerated(rec);
+    setBanner({
+      tone: 'success',
+      text: `Export Excel multi-onglets (.xlsx) des journaux et transactions généré (${rec.docRef}, 3 feuilles : Journal_Entries, Transaction_Lines, Account_Summary).`,
+    });
+  };
+
+  const handleExportLedgerCsv = () => {
+    const rec = exportLedgerJournalsToCsv(accounts, journals, letterhead, {
+      dateFrom: exportDateFrom,
+      dateTo: exportDateTo,
+      accountCode: glAccountFilter,
+      journalCode: exportJournalCode,
+      includeUnposted: includeUnpostedExport,
+      periodLabel: `${exportDateFrom} au ${exportDateTo}`,
+    });
+    onDocumentGenerated(rec);
+    setBanner({
+      tone: 'info',
+      text: `Export CSV complet des transactions du Grand Livre généré (${rec.docRef}) avec soldes cumulés et empreintes SHA-256.`,
+    });
+  };
+
   return (
     <div className="space-y-5">
       {banner && <FeedbackBanner tone={banner.tone} text={banner.text} onDismiss={() => setBanner(null)} />}
@@ -320,6 +382,94 @@ export const DocumentGeneratorCenter: React.FC<DocumentGeneratorCenterProps> = (
         </div>
       </div>
 
+      {/* DIRECT LEDGER JOURNALS & TRANSACTION REPORTS EXCEL (.XLSX) & CSV EXPORT PANEL */}
+      <div className="erp-panel p-5 space-y-3.5 border-[#176448]/40 bg-[#F8FBF9]">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#D6DFE7] pb-3">
+          <div>
+            <h4 className="text-sm font-bold text-[#172B3A] inline-flex items-center gap-1.5">
+              <FileSpreadsheet className="w-4 h-4 text-[#176448]" aria-hidden="true" />
+              <span>Export Audit Externe — Journaux &amp; Transactions Grand Livre (.xlsx / .csv)</span>
+            </h4>
+            <p className="text-xs text-[#465A69] mt-0.5">
+              Exporte directement les pièces comptables, lignes Débit/Crédit, soldes cumulés et balances comptes en classeur Excel multi-onglets (.xlsx) ou CSV UTF-8.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={handleExportLedgerXlsx}
+              className="erp-btn-primary min-h-[38px] px-3.5 text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <FileSpreadsheet className="w-4 h-4" aria-hidden="true" />
+              <span>Exporter Journaux Excel (.xlsx)</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportLedgerCsv}
+              className="erp-btn-secondary min-h-[38px] px-3.5 text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <FileDown className="w-4 h-4 text-[#17446B]" aria-hidden="true" />
+              <span>Exporter Transactions (.csv)</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          <div>
+            <label htmlFor="docgen-exp-from" className="block font-semibold text-[#465A69] mb-1">
+              Date Début
+            </label>
+            <input
+              id="docgen-exp-from"
+              type="date"
+              value={exportDateFrom}
+              onChange={(e) => setExportDateFrom(e.target.value)}
+              className="erp-input w-full min-h-[36px] text-xs tabular-nums"
+            />
+          </div>
+          <div>
+            <label htmlFor="docgen-exp-to" className="block font-semibold text-[#465A69] mb-1">
+              Date Fin
+            </label>
+            <input
+              id="docgen-exp-to"
+              type="date"
+              value={exportDateTo}
+              onChange={(e) => setExportDateTo(e.target.value)}
+              className="erp-input w-full min-h-[36px] text-xs tabular-nums"
+            />
+          </div>
+          <div>
+            <label htmlFor="docgen-exp-jrn" className="block font-semibold text-[#465A69] mb-1">
+              Journal Auxiliaire
+            </label>
+            <select
+              id="docgen-exp-jrn"
+              value={exportJournalCode}
+              onChange={(e) => setExportJournalCode(e.target.value as JournalCode | 'ALL')}
+              className="erp-input w-full min-h-[36px] text-xs"
+            >
+              <option value="ALL">Tous les journaux (VE, AC, BQ, CA, PA, OD)</option>
+              {(Object.keys(JOURNAL_CODE_LABELS) as JournalCode[]).map((jc) => (
+                <option key={jc} value={jc}>
+                  {JOURNAL_CODE_LABELS[jc]}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="flex items-end pb-1">
+            <label className="flex items-center gap-2 cursor-pointer text-[#172B3A] min-h-[36px]">
+              <input
+                type="checkbox"
+                checked={includeUnpostedExport}
+                onChange={(e) => setIncludeUnpostedExport(e.target.checked)}
+              />
+              <span>Inclure brouillons / en attente DAF</span>
+            </label>
+          </div>
+        </div>
+      </div>
+
       {/* SECTION 1: FORMAL ACCOUNTING REPORTS CATALOG */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {reportCatalog.map((item) => {
@@ -360,9 +510,27 @@ export const DocumentGeneratorCenter: React.FC<DocumentGeneratorCenterProps> = (
                 </button>
                 <button
                   type="button"
+                  onClick={() => handleExportReportXlsx(item.buildDoc())}
+                  className="erp-btn-secondary min-h-[36px] px-2.5 text-xs inline-flex items-center gap-1"
+                  title="Exporter en classeur Excel (.xlsx)"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-[#176448]" aria-hidden="true" />
+                  <span>XLSX</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExportReportCsv(item.buildDoc())}
+                  className="erp-btn-secondary min-h-[36px] px-2.5 text-xs inline-flex items-center gap-1"
+                  title="Exporter en fichier CSV UTF-8"
+                >
+                  <FileDown className="w-3.5 h-3.5 text-[#17446B]" aria-hidden="true" />
+                  <span>CSV</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => onOpenPreviewModal(item.buildDoc())}
                   className="erp-btn-secondary min-h-[36px] px-2.5 text-xs inline-flex items-center gap-1"
-                  title="Aperçu A4 interactif + Word/Excel"
+                  title="Aperçu A4 interactif + Word"
                 >
                   <Eye className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Aperçu</span>
@@ -458,6 +626,24 @@ export const DocumentGeneratorCenter: React.FC<DocumentGeneratorCenterProps> = (
                         </button>
                         <button
                           type="button"
+                          onClick={() => handleExportReportXlsx(buildJournalVoucherPdfDocument(j, accounts))}
+                          className="erp-btn-secondary min-h-[32px] px-2 text-xs inline-flex items-center gap-1"
+                          title="Exporter cette pièce en Excel (.xlsx)"
+                        >
+                          <FileSpreadsheet className="w-3.5 h-3.5 text-[#176448]" aria-hidden="true" />
+                          <span>XLSX</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleExportReportCsv(buildJournalVoucherPdfDocument(j, accounts))}
+                          className="erp-btn-secondary min-h-[32px] px-2 text-xs inline-flex items-center gap-1"
+                          title="Exporter cette pièce en CSV"
+                        >
+                          <FileDown className="w-3.5 h-3.5 text-[#17446B]" aria-hidden="true" />
+                          <span>CSV</span>
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => onOpenPreviewModal(buildJournalVoucherPdfDocument(j, accounts))}
                           className="erp-btn-secondary min-h-[32px] px-2.5 text-xs inline-flex items-center gap-1"
                         >
@@ -512,7 +698,11 @@ export const DocumentGeneratorCenter: React.FC<DocumentGeneratorCenterProps> = (
                     <td className="p-2.5 font-mono font-bold text-[#17446B]">{d.docRef}</td>
                     <td className="p-2.5 text-[#172B3A]">{d.title}</td>
                     <td className="p-2.5 text-[#465A69]">
-                      A4 {d.orientation === 'landscape' ? 'Paysage' : 'Portrait'} · {d.watermark}
+                      {d.deliveryMode === 'EXCEL_XLSX'
+                        ? 'Excel (.xlsx) · Audit'
+                        : d.deliveryMode === 'CSV_DATA'
+                          ? 'CSV UTF-8 · Audit'
+                          : `A4 ${d.orientation === 'landscape' ? 'Paysage' : 'Portrait'} · ${d.watermark}`}
                     </td>
                     <td className="p-2.5 font-mono text-[11px] text-[#172B3A]">{d.fingerprint}</td>
                     <td className="p-2.5">

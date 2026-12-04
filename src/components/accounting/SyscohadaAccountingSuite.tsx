@@ -45,11 +45,13 @@ import {
   useAccountingAutoAuditCapture,
 } from './AuditTrailModule';
 import { DocumentGeneratorCenter } from './DocumentGeneratorCenter';
+import { TaxReconciliation } from './TaxReconciliation';
+import { BankReconciliation } from './BankReconciliation';
 import {
   GeneratedDocumentRecord,
   buildCompleteLiassePdfDocument,
   generateBrandedPdf,
-} from '../../services/documentGeneratorService';
+} from '../../services/accounting/DocumentGenerator';
 import {
   StructuredDocumentTable,
   exportCompleteSyscohadaExcelPack,
@@ -59,12 +61,14 @@ import {
 } from '../../utils/documentExporters';
 import { BackendConnectionStatus, postSyscohadaJournalApi } from '../../api/erpClient';
 import {
+  ArrowLeftRight,
   BarChart3,
   BookOpen,
   CheckCircle2,
   FileCheck2,
   FileSpreadsheet,
   FileText,
+  Landmark,
   Lock,
   Plus,
   Printer,
@@ -85,6 +89,8 @@ type AccountingTab =
   | 'JOURNALS'
   | 'COA'
   | 'SUBLEDGERS'
+  | 'BANK_RECON'
+  | 'TAX_RECON'
   | 'CLOSE_TAX'
   | 'PROJECTIONS'
   | 'DOC_GENERATOR'
@@ -1067,9 +1073,11 @@ export const SyscohadaAccountingSuite: React.FC<SyscohadaAccountingSuiteProps> =
     { id: 'ANALYTICAL', label: 'Analytique (Agences/Axes)', Icon: TrendingUp },
     { id: 'COA', label: 'Plan Comptable (1–8)', Icon: FileText },
     { id: 'SUBLEDGERS', label: 'Tiers AR/AP & Âgé', Icon: Users },
-    { id: 'CLOSE_TAX', label: 'Clôture & TVA/IS', Icon: Lock },
+    { id: 'BANK_RECON', label: 'Rapprochement Bancaire & FX', Icon: ArrowLeftRight },
+    { id: 'TAX_RECON', label: 'Tax Reconciliation (TVA/IS)', Icon: Landmark },
+    { id: 'CLOSE_TAX', label: 'Clôture Périodes', Icon: Lock },
     { id: 'PROJECTIONS', label: 'Projections 12M', Icon: TrendingUp },
-    { id: 'DOC_GENERATOR', label: 'Générateur PDF Officiel', Icon: FileCheck2 },
+    { id: 'DOC_GENERATOR', label: 'Générateur PDF / XLSX / CSV', Icon: FileCheck2 },
     { id: 'AUDIT', label: 'Audit Trail (Auto)', Icon: ShieldCheck },
   ];
 
@@ -2339,60 +2347,66 @@ export const SyscohadaAccountingSuite: React.FC<SyscohadaAccountingSuiteProps> =
         </div>
       )}
 
-      {/* 6. FISCAL PERIOD CLOSE & CAMEROON TAX (TVA 19.25% / IS / CNPS) */}
+      {/* 5B. BANK RECONCILIATION & MULTI-CURRENCY FX DESK (521/471/571 + 676/776) */}
+      {activeTab === 'BANK_RECON' && (
+        <BankReconciliation
+          accounts={accounts}
+          journals={journals}
+          roleCode={roleCode}
+          branchId={branchId}
+          locale={locale}
+          letterhead={letterhead}
+          onAddJournal={(entry) => setJournals((prev) => [entry, ...prev])}
+          onLettrageLine={(jid, lineId, code) => {
+            setJournals((prev) =>
+              prev.map((j) =>
+                j.id === jid
+                  ? { ...j, lines: j.lines.map((ln) => (ln.id === lineId ? { ...ln, lettrage: code } : ln)) }
+                  : j
+              )
+            );
+          }}
+          onOpenDocument={onOpenDocument}
+          onRecordAudit={onRecordAudit}
+          onDocumentGenerated={handleRecordGeneratedDoc}
+        />
+      )}
+
+      {/* 6A. DEDICATED TAX RECONCILIATION MODULE (VAT, CORPORATE TAX IS, LOCAL LEVIES, CNPS) */}
+      {activeTab === 'TAX_RECON' && (
+        <TaxReconciliation
+          accounts={accounts}
+          journals={journals}
+          periods={periods}
+          statements={statements}
+          roleCode={roleCode}
+          branchId={branchId}
+          locale={locale}
+          letterhead={letterhead}
+          onAddJournal={(entry) => setJournals((prev) => [entry, ...prev])}
+          onOpenDocument={onOpenDocument}
+          onRecordAudit={onRecordAudit}
+          onDocumentGenerated={handleRecordGeneratedDoc}
+        />
+      )}
+
+      {/* 6B. FISCAL PERIOD CLOSE & CAMEROON TAX (TVA 19.25% / IS / CNPS) */}
       {activeTab === 'CLOSE_TAX' && (
         <div className="space-y-5">
-          {/* Cameroon Tax & Statutory Declarations */}
-          <div className="erp-panel p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EDF2F6] pb-3">
-              <div>
-                <h3 className="text-base font-bold text-[#172B3A]">
-                  Synthèse Fiscale Cameroun — TVA (19,25%), Acompte IS (2,2%), IRPP &amp; CNPS
-                </h3>
-                <p className="text-xs text-[#465A69]">
-                  Calculée dynamiquement depuis les comptes de classe 4 (443200, 445200, 441000, 447200, 431000).
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={openTvaDeclarationDoc}
-                className="erp-btn-primary min-h-[40px] px-4 text-xs inline-flex items-center gap-1.5"
-              >
-                <Printer className="w-4 h-4" aria-hidden="true" />
-                <span>Print / Word / Excel Déclaration TVA</span>
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-              <MetricCard
-                label="TVA Collectée (443200)"
-                value={formatXaf(statements.tvaSummary.tvaCollecteeXaf, locale)}
-                detail="19,25% (17,5% + 10% CAC)"
-              />
-              <MetricCard
-                label="TVA Déductible (445200)"
-                value={formatXaf(statements.tvaSummary.tvaDeductibleXaf, locale)}
-                detail="Achats carburant, pièces & services"
-                tone="info"
-              />
-              <MetricCard
-                label="TVA Nette à Payer (DGI)"
-                value={formatXaf(statements.tvaSummary.tvaNetAPayerXaf, locale)}
-                detail="Échéance 15 du mois suivant"
-                tone="warning"
-              />
-              <MetricCard
-                label="CNPS + IRPP + IS À Liquider"
-                value={formatXaf(
-                  statements.tvaSummary.cnpsPayableXaf +
-                    statements.tvaSummary.irppPayableXaf +
-                    statements.tvaSummary.isProvisionXaf,
-                  locale
-                )}
-                detail="Obligations sociales & impôts directs"
-              />
-            </div>
-          </div>
+          <TaxReconciliation
+            accounts={accounts}
+            journals={journals}
+            periods={periods}
+            statements={statements}
+            roleCode={roleCode}
+            branchId={branchId}
+            locale={locale}
+            letterhead={letterhead}
+            onAddJournal={(entry) => setJournals((prev) => [entry, ...prev])}
+            onOpenDocument={onOpenDocument}
+            onRecordAudit={onRecordAudit}
+            onDocumentGenerated={handleRecordGeneratedDoc}
+          />
 
           {/* Fiscal Period Close Workflow */}
           <div className="space-y-4">

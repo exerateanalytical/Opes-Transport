@@ -1,4 +1,5 @@
 import QRCode from 'qrcode';
+import * as XLSX from 'xlsx';
 import { AgencyLetterheadConfig } from '../../components/ui/SharedPrimitives';
 import { buildVerifyUrl } from '../../components/ui/QrCodeDisplay';
 import {
@@ -9,6 +10,7 @@ import { StructuredDocumentTable } from '../../utils/documentExporters';
 import {
   ComputedSyscohadaStatements,
   JOURNAL_CODE_LABELS,
+  JournalCode,
   ProjectionMonthRow,
   SyscohadaGlAccount,
   SyscohadaJournalEntry,
@@ -39,6 +41,31 @@ export interface PdfGenerationOptions {
   filenamePrefix?: string;
 }
 
+export interface LedgerExportFilterOptions {
+  periodLabel?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  accountCode?: string;
+  journalCode?: JournalCode | 'ALL';
+  includeUnposted?: boolean;
+  filenamePrefix?: string;
+}
+
+export interface TaxReconciliationExportRow {
+  code: string;
+  category: 'VAT' | 'CORPORATE_TAX' | 'LOCAL_LEVY' | 'PAYROLL_SOCIAL';
+  taxName: string;
+  accountCode: string;
+  authority: string;
+  taxableBaseXaf: number;
+  rateLabel: string;
+  computedLiabilityXaf: number;
+  ledgerBookedXaf: number;
+  varianceXaf: number;
+  dueDate: string;
+  filingStatus: string;
+}
+
 export interface GeneratedDocumentRecord {
   id: string;
   docRef: string;
@@ -48,7 +75,12 @@ export interface GeneratedDocumentRecord {
   watermark: PdfWatermark;
   generatedAtIso: string;
   fingerprint: string;
-  deliveryMode: 'BRANDED_PDF_PRINT' | 'STANDALONE_A4_HTML' | 'PREVIEW_MODAL';
+  deliveryMode:
+    | 'BRANDED_PDF_PRINT'
+    | 'STANDALONE_A4_HTML'
+    | 'PREVIEW_MODAL'
+    | 'EXCEL_XLSX'
+    | 'CSV_DATA';
 }
 
 export interface AuditTrailPrintableRow {
@@ -1030,9 +1062,749 @@ export function buildCompleteLiassePdfDocument(
   };
 }
 
+export function buildTaxReconciliationPdfDocument(
+  rows: TaxReconciliationExportRow[],
+  summary: {
+    periodLabel: string;
+    branchLabel: string;
+    totalComputedXaf: number;
+    totalBookedXaf: number;
+    totalVarianceXaf: number;
+    netVatPayableXaf: number;
+    corporateTaxPayableXaf: number;
+    localLeviesXaf: number;
+    payrollSocialXaf: number;
+  }
+): DocumentTemplatePayload {
+  const today = new Date().toISOString().slice(0, 10);
+  const categoryLabels: Record<TaxReconciliationExportRow['category'], string> = {
+    VAT: 'TVA (19,25%)',
+    CORPORATE_TAX: 'Impôt Sociétés (IS)',
+    LOCAL_LEVY: 'Impôts Locaux & CAC',
+    PAYROLL_SOCIAL: 'Retenues Paie & CNPS',
+  };
+
+  return {
+    kind: 'TVA_DECLARATION',
+    docRef: `TAX-RECON-${today.replace(/-/g, '')}`,
+    recipientTitle: 'Direction Générale des Impôts (DGI), FEICOM & CNPS Cameroun',
+    recipientSubtitle: `Rapprochement Fiscal Complet (TVA, IS, Impôts Locaux & Parafiscaux) · ${summary.branchLabel}`,
+    subjectLine: `État de Réconciliation Fiscale & Conformité Déclarative — ${summary.periodLabel}`,
+    issueDate: today,
+    validUntilOrPeriod: summary.periodLabel,
+    metaFields: [
+      { label: 'TVA Nette à Reverser (444100)', value: `${formatAmount(summary.netVatPayableXaf)} XAF` },
+      { label: 'IS / Acompte Minimum (441000)', value: `${formatAmount(summary.corporateTaxPayableXaf)} XAF` },
+      { label: 'Impôts Locaux & CAC (64/FEICOM)', value: `${formatAmount(summary.localLeviesXaf)} XAF` },
+      { label: 'Écart Global Livre vs Réglementaire', value: `${formatAmount(summary.totalVarianceXaf)} XAF` },
+    ],
+    structuredTables: [
+      {
+        title: 'MATRICE DE RÉCONCILIATION FISCALE — LIVRE COMPTABLE VS OBLIGATIONS RÉGLEMENTAIRES (XAF)',
+        headers: [
+          'Code',
+          'Catégorie',
+          'Impôt / Taxe / Contribution',
+          'Compte',
+          'Base (XAF)',
+          'Taux',
+          'Calculé (XAF)',
+          'Comptabilisé (XAF)',
+          'Écart (XAF)',
+          'Échéance / Statut',
+        ],
+        alignments: ['center', 'left', 'left', 'center', 'right', 'center', 'right', 'right', 'right', 'left'],
+        rows: [
+          ...rows.map((r) => ({
+            cells: [
+              r.code,
+              categoryLabels[r.category],
+              r.taxName,
+              r.accountCode,
+              r.taxableBaseXaf,
+              r.rateLabel,
+              r.computedLiabilityXaf,
+              r.ledgerBookedXaf,
+              r.varianceXaf,
+              `${r.dueDate} · ${r.filingStatus}`,
+            ],
+          })),
+          {
+            cells: [
+              'TOTAL',
+              'CONSOLIDÉ',
+              'TOTAL OBLIGATIONS FISCALES & PARAFISCALES',
+              '43/44/64',
+              rows.reduce((s, r) => s + r.taxableBaseXaf, 0),
+              '—',
+              summary.totalComputedXaf,
+              summary.totalBookedXaf,
+              summary.totalVarianceXaf,
+              summary.totalVarianceXaf === 0 ? 'CONFORME (0 XAF)' : 'AJUSTEMENT REQUIS',
+            ],
+            isGrandTotal: true,
+          },
+        ],
+      },
+    ],
+    lineItems: [],
+    notes:
+      'État préparatoire certifié à partir du Grand Livre SYSCOHADA Révisé pour télédéclaration DGI (Harmony / OTP), FEICOM (CAC / Patente / TDL) et Télé-CNPS.',
+  };
+}
+
+// ============================================================================
+// EXCEL (.XLSX) & CSV EXPORT ENGINE FOR LEDGER JOURNALS & TRANSACTION REPORTS
+// ============================================================================
+
+function triggerBrowserDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+function sanitizeCsvCell(raw: unknown): string {
+  const s = String(raw ?? '');
+  const guarded = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  return `"${guarded.replace(/"/g, '""')}"`;
+}
+
+function sanitizeExcelSheetName(name: string, fallbackIndex: number): string {
+  const cleaned = name
+    .replace(/[\\/?*[\]:]/g, ' ')
+    .replace(/\s+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 31);
+  return cleaned || `Sheet_${fallbackIndex + 1}`;
+}
+
+function computeAutoColumnWidths(aoa: (string | number | boolean | null | undefined)[][]): XLSX.ColInfo[] {
+  const maxCols = aoa.reduce((m, row) => Math.max(m, row.length), 0);
+  const widths: XLSX.ColInfo[] = [];
+  for (let c = 0; c < maxCols; c++) {
+    let maxLen = 10;
+    for (let r = 0; r < aoa.length; r++) {
+      // Skip wide merged banner rows (row 0..2) when computing data column width
+      if (r < 3 && aoa[r].length <= 2) continue;
+      const cell = aoa[r]?.[c];
+      const strLen = cell === null || cell === undefined ? 0 : String(cell).length;
+      if (strLen > maxLen) maxLen = strLen;
+    }
+    widths.push({ wch: Math.min(Math.max(maxLen + 3, 12), 44) });
+  }
+  return widths;
+}
+
+function filterLedgerJournals(
+  accounts: SyscohadaGlAccount[],
+  journals: SyscohadaJournalEntry[],
+  options: LedgerExportFilterOptions = {}
+) {
+  const accountMap = new Map(accounts.map((a) => [a.code, a]));
+  const includeUnposted = options.includeUnposted ?? false;
+
+  const filteredJournals = [...journals]
+    .filter((j) => {
+      if (!includeUnposted && j.status !== 'POSTED') return false;
+      if (options.dateFrom && j.postingDate < options.dateFrom) return false;
+      if (options.dateTo && j.postingDate > options.dateTo) return false;
+      if (options.journalCode && options.journalCode !== 'ALL' && j.journalCode !== options.journalCode) {
+        return false;
+      }
+      if (options.accountCode && options.accountCode !== 'ALL') {
+        return j.lines.some((ln) => ln.accountCode === options.accountCode);
+      }
+      return true;
+    })
+    .sort((a, b) => a.postingDate.localeCompare(b.postingDate));
+
+  const runningByAccount = new Map<string, number>();
+  accounts.forEach((a) => runningByAccount.set(a.code, a.openingDebitXaf - a.openingCreditXaf));
+
+  interface FlattenedLedgerLine {
+    postingDate: string;
+    periodCode: string;
+    journalNo: string;
+    journalCode: JournalCode;
+    journalLabel: string;
+    sourceModule: string;
+    sourceDocRef: string;
+    branchId: string;
+    status: string;
+    accountCode: string;
+    accountName: string;
+    ohadaClass: string;
+    lineLabel: string;
+    costCenter: string;
+    partnerRef: string;
+    lettrage: string;
+    debitXaf: number;
+    creditXaf: number;
+    runningBalanceXaf: number;
+    makerName: string;
+    approverName: string;
+    hashDigest: string;
+  }
+
+  const lines: FlattenedLedgerLine[] = [];
+  filteredJournals.forEach((j) => {
+    j.lines.forEach((ln) => {
+      const prev = runningByAccount.get(ln.accountCode) ?? 0;
+      const next = j.status === 'POSTED' ? prev + ln.debitXaf - ln.creditXaf : prev;
+      if (j.status === 'POSTED') {
+        runningByAccount.set(ln.accountCode, next);
+      }
+      if (options.accountCode && options.accountCode !== 'ALL' && ln.accountCode !== options.accountCode) {
+        return;
+      }
+      const acct = accountMap.get(ln.accountCode);
+      lines.push({
+        postingDate: j.postingDate,
+        periodCode: j.periodCode,
+        journalNo: j.journalNo,
+        journalCode: j.journalCode,
+        journalLabel: JOURNAL_CODE_LABELS[j.journalCode] || j.journalCode,
+        sourceModule: j.sourceModule,
+        sourceDocRef: j.sourceDocRef,
+        branchId: ln.branchId || j.branchId,
+        status: j.status,
+        accountCode: ln.accountCode,
+        accountName: acct?.name || ln.accountCode,
+        ohadaClass: acct ? `Classe ${acct.ohadaClass}` : '',
+        lineLabel: ln.label,
+        costCenter: ln.costCenter,
+        partnerRef: ln.partnerRef || '',
+        lettrage: ln.lettrage || '',
+        debitXaf: ln.debitXaf,
+        creditXaf: ln.creditXaf,
+        runningBalanceXaf: next,
+        makerName: j.makerName,
+        approverName: j.approverName || '',
+        hashDigest: j.hashDigest,
+      });
+    });
+  });
+
+  return { filteredJournals, lines, accountMap };
+}
+
+/**
+ * Exports SYSCOHADA ledger journals and chronological transaction lines directly
+ * into a multi-worksheet Excel (.xlsx) workbook for external auditing & analysis.
+ */
+export function exportLedgerJournalsToXlsx(
+  accounts: SyscohadaGlAccount[],
+  journals: SyscohadaJournalEntry[],
+  branding: CompanyBrandingProfile,
+  options: LedgerExportFilterOptions = {}
+): GeneratedDocumentRecord {
+  const { filteredJournals, lines, accountMap } = filterLedgerJournals(accounts, journals, options);
+  const generatedIso = new Date().toISOString();
+  const today = generatedIso.slice(0, 10);
+  const periodLabel =
+    options.periodLabel ||
+    (options.dateFrom && options.dateTo ? `${options.dateFrom} au ${options.dateTo}` : 'Exercice 2026');
+  const docRef = `XLSX-GL-${options.journalCode && options.journalCode !== 'ALL' ? options.journalCode : 'ALL'}-${today.replace(/-/g, '')}`;
+  const fingerprint = computeDocFingerprint(`${docRef}|${lines.length}|${branding.niuTaxId}|${generatedIso}`);
+
+  const wb = XLSX.utils.book_new();
+  wb.Props = {
+    Title: `Grand Livre & Journaux SYSCOHADA — ${periodLabel}`,
+    Subject: 'Export Audit Comptable SYSCOHADA Révisé',
+    Author: branding.agencyName,
+    CreatedDate: new Date(),
+  };
+
+  // Worksheet 1: Journal Entries Summary (Pièces Comptables)
+  const totalJournalDebit = filteredJournals.reduce(
+    (s, j) => s + j.lines.reduce((ls, l) => ls + l.debitXaf, 0),
+    0
+  );
+  const totalJournalCredit = filteredJournals.reduce(
+    (s, j) => s + j.lines.reduce((ls, l) => ls + l.creditXaf, 0),
+    0
+  );
+
+  const journalAoa: (string | number)[][] = [
+    [`${branding.agencyName} — NIU: ${branding.niuTaxId} · RCCM: ${branding.rccmNumber}`],
+    [`JOURNAUX COMPTABLES SYSCOHADA (PIÈCES) — ${periodLabel}`],
+    [`Émis le ${today} · ${branding.city} · Tél: ${branding.phone} · Empreinte: ${fingerprint}`],
+    [],
+    [
+      'Date',
+      'Période',
+      'Pièce N°',
+      'Code Journal',
+      'Libellé Pièce',
+      'Module Source',
+      'Réf. Origine',
+      'Agence',
+      'Statut',
+      'Nb Lignes',
+      'Total Débit (XAF)',
+      'Total Crédit (XAF)',
+      'Saisi Par (Maker)',
+      'Approuvé Par (Checker)',
+      'Hash SHA-256',
+    ],
+    ...filteredJournals.map((j) => {
+      const d = j.lines.reduce((s, l) => s + l.debitXaf, 0);
+      const c = j.lines.reduce((s, l) => s + l.creditXaf, 0);
+      return [
+        j.postingDate,
+        j.periodCode,
+        j.journalNo,
+        j.journalCode,
+        j.description,
+        j.sourceModule,
+        j.sourceDocRef,
+        j.branchId,
+        j.status,
+        j.lines.length,
+        d,
+        c,
+        j.makerName,
+        j.approverName || 'En attente',
+        j.hashDigest,
+      ];
+    }),
+    [
+      'TOTAL',
+      '',
+      `${filteredJournals.length} pièces`,
+      '',
+      'TOTAUX GÉNÉRAUX JOURNAUX',
+      '',
+      '',
+      '',
+      totalJournalDebit === totalJournalCredit ? 'ÉQUILIBRÉ' : 'ÉCART',
+      lines.length,
+      totalJournalDebit,
+      totalJournalCredit,
+      '',
+      '',
+      '',
+    ],
+  ];
+  const wsJournals = XLSX.utils.aoa_to_sheet(journalAoa);
+  wsJournals['!cols'] = computeAutoColumnWidths(journalAoa);
+  XLSX.utils.book_append_sheet(wb, wsJournals, 'Journal_Entries');
+
+  // Worksheet 2: Chronological Transaction Lines (Grand Livre Détaillé)
+  const totalLineDebit = lines.reduce((s, l) => s + l.debitXaf, 0);
+  const totalLineCredit = lines.reduce((s, l) => s + l.creditXaf, 0);
+  const linesAoa: (string | number)[][] = [
+    [`${branding.agencyName} — GRAND LIVRE DÉTAILLÉ DES TRANSACTIONS (SYSCOHADA)`],
+    [`Périmètre : ${periodLabel} · Compte : ${options.accountCode || 'ALL'} · Journal : ${options.journalCode || 'ALL'}`],
+    [`Devise : XAF (FCFA) · NIU : ${branding.niuTaxId} · Exporté le ${today}`],
+    [],
+    [
+      'Date',
+      'Période',
+      'Pièce N°',
+      'Journal',
+      'Compte',
+      'Intitulé Compte',
+      'Classe OHADA',
+      'Libellé Écriture',
+      'Agence',
+      'Centre Analytique',
+      'Tiers / Réf',
+      'Lettrage',
+      'Statut',
+      'Débit (XAF)',
+      'Crédit (XAF)',
+      'Solde Cumulé (XAF)',
+      'Maker',
+      'Checker',
+      'Hash SHA-256',
+    ],
+    ...lines.map((l) => [
+      l.postingDate,
+      l.periodCode,
+      l.journalNo,
+      l.journalCode,
+      l.accountCode,
+      l.accountName,
+      l.ohadaClass,
+      l.lineLabel,
+      l.branchId,
+      l.costCenter,
+      l.partnerRef,
+      l.lettrage,
+      l.status,
+      l.debitXaf,
+      l.creditXaf,
+      l.runningBalanceXaf,
+      l.makerName,
+      l.approverName,
+      l.hashDigest.slice(0, 16),
+    ]),
+    [
+      'TOTAL',
+      '',
+      `${lines.length} lignes`,
+      '',
+      '',
+      'TOTAUX MOUVEMENTS FILTRÉS',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      totalLineDebit,
+      totalLineCredit,
+      totalLineDebit - totalLineCredit,
+      '',
+      '',
+      '',
+    ],
+  ];
+  const wsLines = XLSX.utils.aoa_to_sheet(linesAoa);
+  wsLines['!cols'] = computeAutoColumnWidths(linesAoa);
+  XLSX.utils.book_append_sheet(wb, wsLines, 'Transaction_Lines');
+
+  // Worksheet 3: Account Movement Summary (Balance des Comptes Exportés)
+  const acctTotals = new Map<string, { debit: number; credit: number; count: number }>();
+  lines.forEach((l) => {
+    const cur = acctTotals.get(l.accountCode) || { debit: 0, credit: 0, count: 0 };
+    cur.debit += l.debitXaf;
+    cur.credit += l.creditXaf;
+    cur.count += 1;
+    acctTotals.set(l.accountCode, cur);
+  });
+
+  const summaryRows = Array.from(acctTotals.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([code, mv]) => {
+      const acct = accountMap.get(code);
+      const openNet = (acct?.openingDebitXaf || 0) - (acct?.openingCreditXaf || 0);
+      const closeNet = openNet + mv.debit - mv.credit;
+      return [
+        code,
+        acct?.name || code,
+        acct ? `Classe ${acct.ohadaClass}` : '',
+        mv.count,
+        acct?.openingDebitXaf || 0,
+        acct?.openingCreditXaf || 0,
+        mv.debit,
+        mv.credit,
+        closeNet > 0 ? closeNet : 0,
+        closeNet < 0 ? Math.abs(closeNet) : 0,
+      ];
+    });
+
+  const summaryAoa: (string | number)[][] = [
+    [`${branding.agencyName} — SYNTHÈSE PAR COMPTE SYSCOHADA`],
+    [`Période : ${periodLabel} · ${summaryRows.length} comptes mouvementés`],
+    [],
+    [
+      'Compte',
+      'Intitulé du Compte',
+      'Classe',
+      'Nb Mouvements',
+      'Ouv. Débit (XAF)',
+      'Ouv. Crédit (XAF)',
+      'Mvt Débit (XAF)',
+      'Mvt Crédit (XAF)',
+      'Solde Débiteur (XAF)',
+      'Solde Créditeur (XAF)',
+    ],
+    ...summaryRows,
+  ];
+  const wsSummary = XLSX.utils.aoa_to_sheet(summaryAoa);
+  wsSummary['!cols'] = computeAutoColumnWidths(summaryAoa);
+  XLSX.utils.book_append_sheet(wb, wsSummary, 'Account_Summary');
+
+  const safePrefix = (options.filenamePrefix || 'syscohada-ledger-journals')
+    .replace(/[^a-z0-9_-]/gi, '-')
+    .toLowerCase();
+  const wbBuffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+  const blob = new Blob([wbBuffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  triggerBrowserDownload(blob, `${safePrefix}-${today}.xlsx`);
+
+  return {
+    id: `XLSX-${Date.now()}`,
+    docRef,
+    kind: 'GRAND_LIVRE',
+    title: `Export Excel (.xlsx) Journaux & Transactions (${lines.length} lignes)`,
+    orientation: 'landscape',
+    watermark: 'NONE',
+    generatedAtIso: generatedIso,
+    fingerprint,
+    deliveryMode: 'EXCEL_XLSX',
+  };
+}
+
+/**
+ * Exports SYSCOHADA ledger journals and chronological transaction lines directly
+ * into a UTF-8 BOM CSV file (with CSV injection protection) for external audit tools.
+ */
+export function exportLedgerJournalsToCsv(
+  accounts: SyscohadaGlAccount[],
+  journals: SyscohadaJournalEntry[],
+  branding: CompanyBrandingProfile,
+  options: LedgerExportFilterOptions = {}
+): GeneratedDocumentRecord {
+  const { lines } = filterLedgerJournals(accounts, journals, options);
+  const generatedIso = new Date().toISOString();
+  const today = generatedIso.slice(0, 10);
+  const docRef = `CSV-GL-${options.journalCode && options.journalCode !== 'ALL' ? options.journalCode : 'ALL'}-${today.replace(/-/g, '')}`;
+  const fingerprint = computeDocFingerprint(`${docRef}|${lines.length}|${branding.niuTaxId}|${generatedIso}`);
+
+  const headers = [
+    'PostingDate',
+    'PeriodCode',
+    'JournalNo',
+    'JournalCode',
+    'AccountCode',
+    'AccountName',
+    'OhadaClass',
+    'LineLabel',
+    'BranchId',
+    'CostCenter',
+    'SourceModule',
+    'SourceDocRef',
+    'PartnerRef',
+    'Lettrage',
+    'Status',
+    'DebitXAF',
+    'CreditXAF',
+    'RunningBalanceXAF',
+    'MakerName',
+    'ApproverName',
+    'HashSHA256',
+  ];
+
+  const csvRows = [
+    headers.map(sanitizeCsvCell).join(','),
+    ...lines.map((l) =>
+      [
+        l.postingDate,
+        l.periodCode,
+        l.journalNo,
+        l.journalCode,
+        l.accountCode,
+        l.accountName,
+        l.ohadaClass,
+        l.lineLabel,
+        l.branchId,
+        l.costCenter,
+        l.sourceModule,
+        l.sourceDocRef,
+        l.partnerRef,
+        l.lettrage,
+        l.status,
+        l.debitXaf,
+        l.creditXaf,
+        l.runningBalanceXaf,
+        l.makerName,
+        l.approverName,
+        l.hashDigest,
+      ]
+        .map(sanitizeCsvCell)
+        .join(',')
+    ),
+  ];
+
+  const safePrefix = (options.filenamePrefix || 'syscohada-ledger-transactions')
+    .replace(/[^a-z0-9_-]/gi, '-')
+    .toLowerCase();
+  const blob = new Blob(['\uFEFF' + csvRows.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+  triggerBrowserDownload(blob, `${safePrefix}-${today}.csv`);
+
+  return {
+    id: `CSV-${Date.now()}`,
+    docRef,
+    kind: 'GRAND_LIVRE',
+    title: `Export CSV Transactions Grand Livre (${lines.length} lignes)`,
+    orientation: 'landscape',
+    watermark: 'NONE',
+    generatedAtIso: generatedIso,
+    fingerprint,
+    deliveryMode: 'CSV_DATA',
+  };
+}
+
+/**
+ * Exports any formal SYSCOHADA DocumentTemplatePayload (Bilan, Compte de Résultat, TFT,
+ * Balance, Tax Reconciliation, Projections, Audit Trail, Journal Voucher, Complete Liasse)
+ * directly to a multi-worksheet Excel (.xlsx) workbook with branding metadata.
+ */
+export function exportDocumentPayloadToXlsx(
+  doc: DocumentTemplatePayload,
+  branding: CompanyBrandingProfile,
+  filenameOverride?: string
+): GeneratedDocumentRecord {
+  const generatedIso = new Date().toISOString();
+  const fingerprint = computeDocFingerprint(
+    `${doc.docRef}|${doc.kind}|XLSX|${branding.niuTaxId}|${generatedIso}`
+  );
+  const kindLabel = DOCUMENT_KIND_LABELS[doc.kind] || doc.kind;
+
+  const wb = XLSX.utils.book_new();
+  wb.Props = {
+    Title: doc.subjectLine,
+    Subject: kindLabel,
+    Author: branding.agencyName,
+    CreatedDate: new Date(),
+  };
+
+  // Cover / Metadata sheet
+  const metaAoa: (string | number)[][] = [
+    [branding.agencyName],
+    [branding.slogan || 'Système Comptable OHADA Révisé (SYSCOHADA)'],
+    [`NIU: ${branding.niuTaxId} · RCCM: ${branding.rccmNumber}`],
+    [`${branding.poBox} · ${branding.city} · Tél: ${branding.phone} · Email: ${branding.email}`],
+    [],
+    ['Document', kindLabel],
+    ['Référence', doc.docRef],
+    ['Intitulé / Objet', doc.subjectLine],
+    ['Destinataire / Périmètre', doc.recipientTitle],
+    ['Date d\'édition', doc.issueDate],
+    ['Période / Exercice', doc.validUntilOrPeriod || 'Exercice 2026'],
+    ['Empreinte Document', fingerprint],
+    [],
+    ...(doc.metaFields || []).map((mf) => [mf.label, mf.value]),
+  ];
+  const wsMeta = XLSX.utils.aoa_to_sheet(metaAoa);
+  wsMeta['!cols'] = [{ wch: 32 }, { wch: 56 }];
+  XLSX.utils.book_append_sheet(wb, wsMeta, 'Overview_Meta');
+
+  // Structured tables → each becomes a dedicated Excel worksheet
+  const usedNames = new Set<string>(['Overview_Meta']);
+  (doc.structuredTables || []).forEach((tbl, idx) => {
+    let sheetName = sanitizeExcelSheetName(tbl.title || `Report_${idx + 1}`, idx);
+    let suffix = 2;
+    while (usedNames.has(sheetName)) {
+      sheetName = `${sheetName.slice(0, 28)}_${suffix++}`;
+    }
+    usedNames.add(sheetName);
+
+    const tableAoa: (string | number)[][] = [
+      [`${branding.agencyName} — NIU ${branding.niuTaxId} · Réf ${doc.docRef}`],
+      [tbl.title || doc.subjectLine],
+      [`Période: ${doc.validUntilOrPeriod || doc.issueDate} · Devise: XAF`],
+      [],
+      tbl.headers,
+      ...tbl.rows.map((r) => r.cells),
+    ];
+    const ws = XLSX.utils.aoa_to_sheet(tableAoa);
+    ws['!cols'] = computeAutoColumnWidths(tableAoa);
+    XLSX.utils.book_append_sheet(wb, ws, sheetName);
+  });
+
+  if (doc.lineItems && doc.lineItems.length > 0) {
+    const subtotal = doc.lineItems.reduce((s, li) => s + li.totalXaf, 0);
+    const liAoa: (string | number)[][] = [
+      [`${branding.agencyName} — ${doc.subjectLine}`],
+      [`Référence: ${doc.docRef} · Date: ${doc.issueDate}`],
+      [],
+      ['Description', 'Qté', 'Prix Unitaire (XAF)', 'Total (XAF)'],
+      ...doc.lineItems.map((li) => [li.description, li.qty, li.unitPriceXaf, li.totalXaf]),
+      ['TOTAL GÉNÉRAL', '', '', subtotal],
+    ];
+    const wsLi = XLSX.utils.aoa_to_sheet(liAoa);
+    wsLi['!cols'] = computeAutoColumnWidths(liAoa);
+    XLSX.utils.book_append_sheet(wb, wsLi, 'Line_Items');
+  }
+
+  const baseName = (filenameOverride || doc.docRef).replace(/[^a-z0-9_-]/gi, '-').toLowerCase();
+  const wbBuffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+  const blob = new Blob([wbBuffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  triggerBrowserDownload(blob, baseName.endsWith('.xlsx') ? baseName : `${baseName}.xlsx`);
+
+  return {
+    id: `XLSX-${Date.now()}`,
+    docRef: doc.docRef,
+    kind: doc.kind,
+    title: `${doc.subjectLine} (.xlsx)`,
+    orientation: 'landscape',
+    watermark: 'NONE',
+    generatedAtIso: generatedIso,
+    fingerprint,
+    deliveryMode: 'EXCEL_XLSX',
+  };
+}
+
+/**
+ * Exports any formal SYSCOHADA DocumentTemplatePayload directly to a UTF-8 BOM CSV file.
+ */
+export function exportDocumentPayloadToCsv(
+  doc: DocumentTemplatePayload,
+  branding: CompanyBrandingProfile,
+  filenameOverride?: string
+): GeneratedDocumentRecord {
+  const generatedIso = new Date().toISOString();
+  const fingerprint = computeDocFingerprint(
+    `${doc.docRef}|${doc.kind}|CSV|${branding.niuTaxId}|${generatedIso}`
+  );
+
+  const lines: string[] = [];
+  lines.push(
+    [
+      'Company',
+      branding.agencyName,
+      'NIU',
+      branding.niuTaxId,
+      'DocRef',
+      doc.docRef,
+      'IssueDate',
+      doc.issueDate,
+    ]
+      .map(sanitizeCsvCell)
+      .join(',')
+  );
+
+  const tables = doc.structuredTables || [];
+  if (tables.length > 0) {
+    tables.forEach((tbl, idx) => {
+      if (idx > 0) lines.push('');
+      if (tbl.title) lines.push(sanitizeCsvCell(tbl.title));
+      lines.push(tbl.headers.map(sanitizeCsvCell).join(','));
+      tbl.rows.forEach((r) => {
+        lines.push(r.cells.map(sanitizeCsvCell).join(','));
+      });
+    });
+  } else if (doc.lineItems && doc.lineItems.length > 0) {
+    lines.push(['Description', 'Qty', 'UnitPriceXAF', 'TotalXAF'].map(sanitizeCsvCell).join(','));
+    doc.lineItems.forEach((li) => {
+      lines.push([li.description, li.qty, li.unitPriceXaf, li.totalXaf].map(sanitizeCsvCell).join(','));
+    });
+  }
+
+  const baseName = (filenameOverride || doc.docRef).replace(/[^a-z0-9_-]/gi, '-').toLowerCase();
+  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+  triggerBrowserDownload(blob, baseName.endsWith('.csv') ? baseName : `${baseName}.csv`);
+
+  return {
+    id: `CSV-${Date.now()}`,
+    docRef: doc.docRef,
+    kind: doc.kind,
+    title: `${doc.subjectLine} (.csv)`,
+    orientation: 'landscape',
+    watermark: 'NONE',
+    generatedAtIso: generatedIso,
+    fingerprint,
+    deliveryMode: 'CSV_DATA',
+  };
+}
+
 /**
  * Class-based & singleton DocumentGenerator facade providing a unified API for
- * transforming SYSCOHADA ledger entries and financial summaries into branded PDFs.
+ * transforming SYSCOHADA ledger entries, tax schedules, and financial summaries
+ * into branded PDFs, multi-sheet Excel (.xlsx) workbooks, and UTF-8 CSV exports.
  */
 export class AccountingDocumentGenerator {
   fromLedgerEntries(
@@ -1087,6 +1859,13 @@ export class AccountingDocumentGenerator {
     return buildAuditTrailPdfDocument(rows, filterSummary, integrityLabel);
   }
 
+  fromTaxReconciliation(
+    rows: TaxReconciliationExportRow[],
+    summary: Parameters<typeof buildTaxReconciliationPdfDocument>[1]
+  ): DocumentTemplatePayload {
+    return buildTaxReconciliationPdfDocument(rows, summary);
+  }
+
   renderOfficialSheetHtml(
     doc: DocumentTemplatePayload,
     branding: CompanyBrandingProfile,
@@ -1109,6 +1888,40 @@ export class AccountingDocumentGenerator {
     options?: PdfGenerationOptions
   ): Promise<GeneratedDocumentRecord> {
     return downloadStandalonePrintableDocument(doc, branding, options);
+  }
+
+  exportLedgerToXlsx(
+    accounts: SyscohadaGlAccount[],
+    journals: SyscohadaJournalEntry[],
+    branding: CompanyBrandingProfile,
+    options?: LedgerExportFilterOptions
+  ): GeneratedDocumentRecord {
+    return exportLedgerJournalsToXlsx(accounts, journals, branding, options);
+  }
+
+  exportLedgerToCsv(
+    accounts: SyscohadaGlAccount[],
+    journals: SyscohadaJournalEntry[],
+    branding: CompanyBrandingProfile,
+    options?: LedgerExportFilterOptions
+  ): GeneratedDocumentRecord {
+    return exportLedgerJournalsToCsv(accounts, journals, branding, options);
+  }
+
+  exportReportToXlsx(
+    doc: DocumentTemplatePayload,
+    branding: CompanyBrandingProfile,
+    filenameOverride?: string
+  ): GeneratedDocumentRecord {
+    return exportDocumentPayloadToXlsx(doc, branding, filenameOverride);
+  }
+
+  exportReportToCsv(
+    doc: DocumentTemplatePayload,
+    branding: CompanyBrandingProfile,
+    filenameOverride?: string
+  ): GeneratedDocumentRecord {
+    return exportDocumentPayloadToCsv(doc, branding, filenameOverride);
   }
 }
 

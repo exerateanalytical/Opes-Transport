@@ -19,13 +19,13 @@ import {
 } from '../ui/SharedPrimitives';
 import { DocumentTemplatePayload } from '../documents/DocumentTemplateModal';
 import {
+  DocumentGenerator,
   GeneratedDocumentRecord,
   buildGeneralLedgerPdfDocument,
   buildJournalVoucherPdfDocument,
   generateBrandedPdf,
-} from '../../services/documentGeneratorService';
+} from '../../services/accounting/DocumentGenerator';
 import {
-  exportStatementCsv,
   exportSyscohadaFecAuditFile,
 } from '../../utils/documentExporters';
 import { BackendConnectionStatus } from '../../api/erpClient';
@@ -35,6 +35,7 @@ import {
   Calendar,
   CheckCircle2,
   FileDown,
+  FileSpreadsheet,
   Filter,
   Layers,
   Lock,
@@ -383,28 +384,48 @@ export const GeneralLedger: React.FC<GeneralLedgerProps> = ({
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            onClick={() =>
-              exportStatementCsv(
-                `general-ledger-${dateFrom}-to-${dateTo}.csv`,
-                ['Date', 'JournalNo', 'Journal', 'Account', 'AccountName', 'Description', 'CostCenter', 'Lettrage', 'DebitXAF', 'CreditXAF', 'RunningBalanceXAF'],
-                filteredRows.map((r) => [
-                  r.postingDate,
-                  r.journalNo,
-                  r.journalCode,
-                  r.accountCode,
-                  r.accountName,
-                  r.label,
-                  r.costCenter,
-                  r.lettrage,
-                  r.debitXaf,
-                  r.creditXaf,
-                  r.runningBalanceXaf,
-                ])
-              )
-            }
+            onClick={() => {
+              const rec = DocumentGenerator.exportLedgerToXlsx(accounts, journals, letterhead, {
+                dateFrom,
+                dateTo,
+                accountCode: selectedAccount,
+                journalCode: selectedJournalCode as JournalCode | 'ALL',
+                includeUnposted: true,
+                periodLabel: `Du ${dateFrom} au ${dateTo}`,
+                filenamePrefix: `general-ledger-${dateFrom}-to-${dateTo}`,
+              });
+              onDocumentGenerated?.(rec);
+              setBanner({
+                tone: 'success',
+                text: `Grand Livre exporté en classeur Excel multi-onglets (.xlsx) : ${rec.docRef}.`,
+              });
+            }}
             className="erp-btn-secondary min-h-[36px] px-3 text-xs inline-flex items-center gap-1.5"
           >
-            <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
+            <FileSpreadsheet className="w-3.5 h-3.5 text-[#176448]" aria-hidden="true" />
+            <span>Excel (.xlsx)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const rec = DocumentGenerator.exportLedgerToCsv(accounts, journals, letterhead, {
+                dateFrom,
+                dateTo,
+                accountCode: selectedAccount,
+                journalCode: selectedJournalCode as JournalCode | 'ALL',
+                includeUnposted: true,
+                periodLabel: `Du ${dateFrom} au ${dateTo}`,
+                filenamePrefix: `general-ledger-${dateFrom}-to-${dateTo}`,
+              });
+              onDocumentGenerated?.(rec);
+              setBanner({
+                tone: 'info',
+                text: `Grand Livre exporté en CSV UTF-8 (${rec.docRef}) pour audit externe.`,
+              });
+            }}
+            className="erp-btn-secondary min-h-[36px] px-3 text-xs inline-flex items-center gap-1.5"
+          >
+            <FileDown className="w-3.5 h-3.5 text-[#17446B]" aria-hidden="true" />
             <span>CSV</span>
           </button>
           <button

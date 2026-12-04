@@ -30,8 +30,9 @@ import {
   GeneratedDocumentRecord,
   buildBilanPdfDocument,
   buildCashFlowPdfDocument,
+  buildProjectionsPdfDocument,
   generateBrandedPdf,
-} from '../../services/documentGeneratorService';
+} from '../../services/accounting/DocumentGenerator';
 import {
   exportCompleteSyscohadaExcelPack,
   exportStatementCsv,
@@ -41,11 +42,15 @@ import {
   Calendar,
   FileDown,
   FileSpreadsheet,
+  Flame,
   Printer,
+  SlidersHorizontal,
   TrendingUp,
 } from 'lucide-react';
 
 export type DashboardTimeGranularity = 'monthly' | 'quarterly' | 'annual';
+export type FinancialDashboardView = 'OVERVIEW' | 'BUDGET_PROJECTIONS';
+type ProjectionScenarioMode = 'CONSERVATIVE' | 'BASE' | 'GROWTH';
 
 export interface FinancialDashboardProps {
   statements: ComputedSyscohadaStatements;
@@ -98,12 +103,36 @@ export const FinancialDashboard: React.FC<FinancialDashboardProps> = ({
   onOpenDocument,
   onDocumentGenerated,
 }) => {
+  const [activeView, setActiveView] = useState<FinancialDashboardView>('OVERVIEW');
   const [granularity, setGranularity] = useState<DashboardTimeGranularity>('monthly');
   const [branchScope, setBranchScope] = useState<string>('ALL');
   const [monthFromIdx, setMonthFromIdx] = useState<number>(0);
   const [monthToIdx, setMonthToIdx] = useState<number>(11);
 
+  // Budget Projections scenario controls (Next Fiscal Quarter: Q1 2027)
+  const [projScenario, setProjScenario] = useState<ProjectionScenarioMode>('BASE');
+  const [revGrowthOverridePct, setRevGrowthOverridePct] = useState<number>(6);
+  const [burnInflationPct, setBurnInflationPct] = useState<number>(3);
+  const [plannedQuarterCapexXaf, setPlannedQuarterCapexXaf] = useState<number>(9000000);
+
   const weight = BRANCH_FACTORS[branchScope]?.weight ?? 1.0;
+
+  const applyProjectionPreset = (mode: ProjectionScenarioMode) => {
+    setProjScenario(mode);
+    if (mode === 'CONSERVATIVE') {
+      setRevGrowthOverridePct(-2);
+      setBurnInflationPct(6);
+      setPlannedQuarterCapexXaf(4500000);
+    } else if (mode === 'GROWTH') {
+      setRevGrowthOverridePct(14);
+      setBurnInflationPct(4);
+      setPlannedQuarterCapexXaf(15000000);
+    } else {
+      setRevGrowthOverridePct(6);
+      setBurnInflationPct(3);
+      setPlannedQuarterCapexXaf(9000000);
+    }
+  };
 
   // 1. Base monthly series anchored to live SYSCOHADA statements
   const monthlySeries = useMemo<AggregatedFinancePoint[]>(() => {
@@ -266,11 +295,156 @@ export const FinancialDashboard: React.FC<FinancialDashboardProps> = ({
         ? 'Vue Trimestrielle (T1 – T4 2026)'
         : 'Vue Annuelle Comparative (FY 2024 – FY 2026)';
 
-  const handlePrintDashboardPdf = async (which: 'BILAN' | 'TFT') => {
+  // 3. Budget Projections Engine: Historical Transaction Data -> Monthly Burn Rate & Next Fiscal Quarter (Q1 2027) Revenue Forecast
+  const budgetProjectionModel = useMemo(() => {
+    // Incorporate live posted General Ledger transactions (Class 7 Revenue & Class 6 Expenses)
+    const postedJournals = journals.filter((j) => j.status === 'POSTED');
+    let livePostedRevDelta = 0;
+    let livePostedExpDelta = 0;
+    postedJournals.forEach((j) => {
+      j.lines.forEach((ln) => {
+        if (ln.accountCode.startsWith('7')) {
+          livePostedRevDelta += ln.creditXaf - ln.debitXaf;
+        } else if (ln.accountCode.startsWith('6')) {
+          livePostedExpDelta += ln.debitXaf - ln.creditXaf;
+        }
+      });
+    });
+
+    // Historical trailing 6 months (Q3 vs Q4) for organic trend estimation
+    const q3Months = HISTORICAL_MONTHLY_FINANCE_2026.slice(6, 9);
+    const q4Months = HISTORICAL_MONTHLY_FINANCE_2026.slice(9, 12);
+
+    const avgQ3Rev =
+      q3Months.reduce((s, m) => s + (m.passengerRevXaf + m.parcelRevXaf), 0) / Math.max(1, q3Months.length);
+    const avgQ4Rev =
+      q4Months.reduce((s, m) => s + (m.passengerRevXaf + m.parcelRevXaf), 0) / Math.max(1, q4Months.length);
+
+    const historicalOrganicGrowthPct = avgQ3Rev > 0 ? ((avgQ4Rev - avgQ3Rev) / avgQ3Rev) * 100 : 4;
+
+    // Historical average monthly cost structure scaled by branch + live ledger activity
+    const histAvgFuel =
+      (q4Months.reduce((s, m) => s + m.fuelCostXaf, 0) / q4Months.length) * weight;
+    const histAvgPayroll =
+      (q4Months.reduce((s, m) => s + m.payrollCostXaf, 0) / q4Months.length) * weight;
+    const histAvgMaint =
+      (q4Months.reduce((s, m) => s + m.maintenanceCostXaf, 0) / q4Months.length) * weight;
+    const histAvgOtherOpex =
+      (q4Months.reduce((s, m) => s + m.otherOpexXaf, 0) / q4Months.length) * weight;
+    const histAvgFinancing = 1450000 * weight;
+
+    // Blend subtle live ledger adjustment (capped so seed baseline stays realistic while reacting to new postings)
+    const ledgerRevBoost = Math.round((livePostedRevDelta / 12) * 0.15 * weight);
+    const ledgerExpBoost = Math.round((livePostedExpDelta / 12) * 0.15 * weight);
+
+    const historicalTrailing = q4Months.map((m) => {
+      const rev = Math.round((m.passengerRevXaf + m.parcelRevXaf) * weight);
+      const fuel = Math.round(m.fuelCostXaf * weight);
+      const payroll = Math.round(m.payrollCostXaf * weight);
+      const maint = Math.round(m.maintenanceCostXaf * weight);
+      const otherFin = Math.round((m.otherOpexXaf + 1450000) * weight);
+      const grossBurn = fuel + payroll + maint + otherFin;
+      return {
+        month: m.monthLabel,
+        isForecast: false,
+        revenueForecast: rev,
+        revenueUpside: rev,
+        revenueDownside: rev,
+        monthlyBurnRate: grossBurn,
+        fuelBurn: fuel,
+        payrollBurn: payroll,
+        maintenanceBurn: maint,
+        otherAndCapexBurn: otherFin,
+        netCashFlow: rev - grossBurn,
+        projectedCash: Math.round(m.closingCashXaf * weight),
+        burnToRevenuePct: rev > 0 ? Math.round((grossBurn / rev) * 1000) / 10 : 0,
+      };
+    });
+
+    const startingCash =
+      historicalTrailing[historicalTrailing.length - 1]?.projectedCash ??
+      Math.round(statements.kpis.tresorerieNetteXaf * weight);
+
+    const nextQuarterSpecs = [
+      { label: 'Jan 27 (Est.)', seasonality: 0.96, capexShare: 0.25 },
+      { label: 'Fév 27 (Est.)', seasonality: 0.92, capexShare: 0.35 },
+      { label: 'Mar 27 (Est.)', seasonality: 1.04, capexShare: 0.40 },
+    ];
+
+    const growthMult = 1 + revGrowthOverridePct / 100;
+    const burnMult = 1 + burnInflationPct / 100;
+    let runningCash = startingCash;
+
+    const nextQuarterForecast = nextQuarterSpecs.map((spec, idx) => {
+      const stepMomentum = 1 + idx * 0.015;
+      const revBase = Math.round((avgQ4Rev * weight + ledgerRevBoost) * spec.seasonality * growthMult * stepMomentum);
+      const revUpside = Math.round(revBase * 1.09);
+      const revDownside = Math.round(revBase * 0.91);
+
+      const fuelBurn = Math.round(histAvgFuel * spec.seasonality * burnMult);
+      const payrollBurn = Math.round(histAvgPayroll * (1 + burnInflationPct / 200));
+      const maintenanceBurn = Math.round(histAvgMaint * burnMult + ledgerExpBoost * 0.3);
+      const capexPortion = Math.round(plannedQuarterCapexXaf * spec.capexShare * weight);
+      const otherAndCapexBurn = Math.round((histAvgOtherOpex + histAvgFinancing) * burnMult + capexPortion);
+
+      const monthlyBurnRate = fuelBurn + payrollBurn + maintenanceBurn + otherAndCapexBurn;
+      const netCashFlow = revBase - monthlyBurnRate;
+      runningCash = runningCash + netCashFlow;
+
+      return {
+        month: spec.label,
+        isForecast: true,
+        revenueForecast: revBase,
+        revenueUpside: revUpside,
+        revenueDownside: revDownside,
+        monthlyBurnRate,
+        fuelBurn,
+        payrollBurn,
+        maintenanceBurn,
+        otherAndCapexBurn,
+        netCashFlow,
+        projectedCash: runningCash,
+        burnToRevenuePct: revBase > 0 ? Math.round((monthlyBurnRate / revBase) * 1000) / 10 : 0,
+      };
+    });
+
+    const totalQ1Revenue = nextQuarterForecast.reduce((s, r) => s + r.revenueForecast, 0);
+    const totalQ1Burn = nextQuarterForecast.reduce((s, r) => s + r.monthlyBurnRate, 0);
+    const avgMonthlyBurn = Math.round(totalQ1Burn / 3);
+    const totalQ1NetCash = totalQ1Revenue - totalQ1Burn;
+    const cashRunwayMonths = avgMonthlyBurn > 0 ? Number((startingCash / avgMonthlyBurn).toFixed(1)) : 0;
+
+    return {
+      combinedSeries: [...historicalTrailing, ...nextQuarterForecast],
+      nextQuarterForecast,
+      historicalOrganicGrowthPct: Number(historicalOrganicGrowthPct.toFixed(1)),
+      totalQ1Revenue,
+      totalQ1Burn,
+      avgMonthlyBurn,
+      totalQ1NetCash,
+      endingQ1Cash: runningCash,
+      cashRunwayMonths,
+      postedJournalsCount: postedJournals.length,
+    };
+  }, [journals, weight, statements.kpis.tresorerieNetteXaf, revGrowthOverridePct, burnInflationPct, plannedQuarterCapexXaf]);
+
+  const handlePrintDashboardPdf = async (which: 'BILAN' | 'TFT' | 'BUDGET_Q1') => {
     const doc =
       which === 'BILAN'
         ? buildBilanPdfDocument(statements, viewLabel)
-        : buildCashFlowPdfDocument(statements, viewLabel);
+        : which === 'TFT'
+          ? buildCashFlowPdfDocument(statements, viewLabel)
+          : buildProjectionsPdfDocument(
+              budgetProjectionModel.nextQuarterForecast.map((f) => ({
+                month: f.month,
+                revenueXaf: f.revenueForecast,
+                opexXaf: f.monthlyBurnRate,
+                ebitdaXaf: f.revenueForecast - (f.fuelBurn + f.payrollBurn + f.maintenanceBurn),
+                netIncomeXaf: f.netCashFlow,
+                cashBalanceXaf: f.projectedCash,
+              })),
+              `Next Fiscal Quarter Q1 2027 (${projScenario})`
+            );
     const rec = await generateBrandedPdf(doc, letterhead, {
       orientation: 'portrait',
       watermark: 'ORIGINAL',
@@ -282,173 +456,344 @@ export const FinancialDashboard: React.FC<FinancialDashboardProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* Controls Ribbon with Monthly / Quarterly / Annual Dropdown */}
+      {/* Controls Ribbon with Overview / Budget Projections Switcher & Monthly/Quarterly/Annual Dropdown */}
       <div className="erp-panel p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
               <BarChart3 className="w-5 h-5 text-[#17446B]" aria-hidden="true" />
               <h3 className="text-base font-bold text-[#172B3A]">
-                Financial Analytics Dashboard (Recharts — Balance Sheet &amp; Cash Flow)
+                Financial Analytics Dashboard (Recharts — Balance Sheet, Cash Flow &amp; Budget Projections)
               </h3>
             </div>
             <p className="text-xs text-[#465A69] mt-0.5">
-              {viewLabel} · {BRANCH_FACTORS[branchScope]?.label}
+              {activeView === 'BUDGET_PROJECTIONS'
+                ? `Budget Projections — Next Fiscal Quarter (Q1 2027) · Scénario ${projScenario} · ${BRANCH_FACTORS[branchScope]?.label}`
+                : `${viewLabel} · ${BRANCH_FACTORS[branchScope]?.label}`}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => void handlePrintDashboardPdf('BILAN')}
-              className="erp-btn-secondary min-h-[38px] px-3 text-xs inline-flex items-center gap-1.5"
+              onClick={() => setActiveView('OVERVIEW')}
+              className={`min-h-[38px] px-3.5 text-xs font-semibold rounded-[6px] border inline-flex items-center gap-1.5 ${
+                activeView === 'OVERVIEW'
+                  ? 'bg-[#17446B] text-white border-[#17446B]'
+                  : 'bg-white text-[#172B3A] border-[#D6DFE7] hover:bg-[#F6F8FA]'
+              }`}
             >
-              <Printer className="w-3.5 h-3.5 text-[#17446B]" aria-hidden="true" />
-              <span>PDF Bilan</span>
+              <BarChart3 className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Balance Sheet &amp; Cash Flow</span>
             </button>
             <button
               type="button"
-              onClick={() => void handlePrintDashboardPdf('TFT')}
-              className="erp-btn-secondary min-h-[38px] px-3 text-xs inline-flex items-center gap-1.5"
+              onClick={() => setActiveView('BUDGET_PROJECTIONS')}
+              className={`min-h-[38px] px-3.5 text-xs font-semibold rounded-[6px] border inline-flex items-center gap-1.5 ${
+                activeView === 'BUDGET_PROJECTIONS'
+                  ? 'bg-[#17446B] text-white border-[#17446B]'
+                  : 'bg-white text-[#172B3A] border-[#D6DFE7] hover:bg-[#F6F8FA]'
+              }`}
             >
-              <Printer className="w-3.5 h-3.5 text-[#176448]" aria-hidden="true" />
-              <span>PDF Cash Flow</span>
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                exportCompleteSyscohadaExcelPack(letterhead, statements, accounts, journals, auditChain, viewLabel)
-              }
-              className="erp-btn-secondary min-h-[38px] px-3 text-xs inline-flex items-center gap-1.5"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5 text-[#176448]" aria-hidden="true" />
-              <span>Excel</span>
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                exportStatementCsv(
-                  `financial-dashboard-${granularity}.csv`,
-                  ['Period', 'RevenueXAF', 'ExpensesXAF', 'NetIncomeXAF', 'OperatingCF', 'InvestingCF', 'FinancingCF', 'ClosingCash', 'TotalAssets', 'Equity', 'Liabilities'],
-                  chartSeries.map((r) => [
-                    r.periodLabel,
-                    r.revenue,
-                    r.expenses,
-                    r.netIncome,
-                    r.operatingCashFlow,
-                    r.investingCashFlow,
-                    r.financingCashFlow,
-                    r.closingCash,
-                    r.totalAssets,
-                    r.equity,
-                    r.liabilities,
-                  ])
-                )
-              }
-              className="erp-btn-secondary min-h-[38px] px-3 text-xs inline-flex items-center gap-1.5"
-            >
-              <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>CSV</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenDocument(buildBilanPdfDocument(statements, viewLabel))}
-              className="erp-btn-primary min-h-[38px] px-3 text-xs inline-flex items-center gap-1.5"
-            >
-              <TrendingUp className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Aperçu A4</span>
+              <Flame className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Budget Projections (Q1 2027)</span>
             </button>
           </div>
         </div>
 
-        {/* Granularity Dropdown (Monthly / Quarterly / Annual) + Branch & Range Filters */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-[#EDF2F6] text-xs">
-          <div>
-            <label htmlFor="fin-granularity-select" className="block font-semibold text-[#465A69] mb-1">
-              <Calendar className="w-3.5 h-3.5 inline mr-1" aria-hidden="true" />
-              Périodicité d&apos;Analyse (View)
-            </label>
-            <select
-              id="fin-granularity-select"
-              value={granularity}
-              onChange={(e) => setGranularity(e.target.value as DashboardTimeGranularity)}
-              className="erp-input w-full min-h-[38px] text-xs font-semibold"
-            >
-              <option value="monthly">Monthly — Vue Mensuelle (Jan–Déc 2026)</option>
-              <option value="quarterly">Quarterly — Vue Trimestrielle (T1–T4)</option>
-              <option value="annual">Annual — Vue Annuelle (2024–2026)</option>
-            </select>
+        {/* Action Export Row */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#EDF2F6]">
+          <div className="text-xs text-[#465A69]">
+            {activeView === 'BUDGET_PROJECTIONS'
+              ? `Basé sur l'historique 2026 + ${budgetProjectionModel.postedJournalsCount} écritures validées (tendance organique Q3→Q4 : ${budgetProjectionModel.historicalOrganicGrowthPct >= 0 ? '+' : ''}${budgetProjectionModel.historicalOrganicGrowthPct}%)`
+              : 'Données synchronisées en direct avec le Grand Livre et les états SYSCOHADA.'}
           </div>
 
-          <div>
-            <label htmlFor="fin-branch-select" className="block font-semibold text-[#465A69] mb-1">
-              Périmètre Agence
-            </label>
-            <select
-              id="fin-branch-select"
-              value={branchScope}
-              onChange={(e) => setBranchScope(e.target.value)}
-              className="erp-input w-full min-h-[38px] text-xs"
-            >
-              {Object.entries(BRANCH_FACTORS).map(([key, item]) => (
-                <option key={key} value={key}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
+          <div className="flex flex-wrap items-center gap-2">
+            {activeView === 'BUDGET_PROJECTIONS' ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void handlePrintDashboardPdf('BUDGET_Q1')}
+                  className="erp-btn-primary min-h-[36px] px-3 text-xs inline-flex items-center gap-1.5"
+                >
+                  <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>PDF Budget Q1 2027</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    exportStatementCsv(
+                      `budget-projections-q1-2027-${projScenario.toLowerCase()}.csv`,
+                      ['Month', 'RevenueForecastXAF', 'MonthlyBurnRateXAF', 'FuelBurnXAF', 'PayrollBurnXAF', 'MaintenanceBurnXAF', 'OtherAndCapexXAF', 'NetCashFlowXAF', 'ProjectedCashXAF', 'BurnToRevenuePct'],
+                      budgetProjectionModel.nextQuarterForecast.map((f) => [
+                        f.month,
+                        f.revenueForecast,
+                        f.monthlyBurnRate,
+                        f.fuelBurn,
+                        f.payrollBurn,
+                        f.maintenanceBurn,
+                        f.otherAndCapexBurn,
+                        f.netCashFlow,
+                        f.projectedCash,
+                        f.burnToRevenuePct,
+                      ])
+                    )
+                  }
+                  className="erp-btn-secondary min-h-[36px] px-3 text-xs inline-flex items-center gap-1.5"
+                >
+                  <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>CSV Prévisions</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void handlePrintDashboardPdf('BILAN')}
+                  className="erp-btn-secondary min-h-[36px] px-3 text-xs inline-flex items-center gap-1.5"
+                >
+                  <Printer className="w-3.5 h-3.5 text-[#17446B]" aria-hidden="true" />
+                  <span>PDF Bilan</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handlePrintDashboardPdf('TFT')}
+                  className="erp-btn-secondary min-h-[36px] px-3 text-xs inline-flex items-center gap-1.5"
+                >
+                  <Printer className="w-3.5 h-3.5 text-[#176448]" aria-hidden="true" />
+                  <span>PDF Cash Flow</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    exportCompleteSyscohadaExcelPack(letterhead, statements, accounts, journals, auditChain, viewLabel)
+                  }
+                  className="erp-btn-secondary min-h-[36px] px-3 text-xs inline-flex items-center gap-1.5"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-[#176448]" aria-hidden="true" />
+                  <span>Excel</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    exportStatementCsv(
+                      `financial-dashboard-${granularity}.csv`,
+                      ['Period', 'RevenueXAF', 'ExpensesXAF', 'NetIncomeXAF', 'OperatingCF', 'InvestingCF', 'FinancingCF', 'ClosingCash', 'TotalAssets', 'Equity', 'Liabilities'],
+                      chartSeries.map((r) => [
+                        r.periodLabel,
+                        r.revenue,
+                        r.expenses,
+                        r.netIncome,
+                        r.operatingCashFlow,
+                        r.investingCashFlow,
+                        r.financingCashFlow,
+                        r.closingCash,
+                        r.totalAssets,
+                        r.equity,
+                        r.liabilities,
+                      ])
+                    )
+                  }
+                  className="erp-btn-secondary min-h-[36px] px-3 text-xs inline-flex items-center gap-1.5"
+                >
+                  <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>CSV</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenDocument(buildBilanPdfDocument(statements, viewLabel))}
+                  className="erp-btn-primary min-h-[36px] px-3 text-xs inline-flex items-center gap-1.5"
+                >
+                  <TrendingUp className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Aperçu A4</span>
+                </button>
+              </>
+            )}
           </div>
+        </div>
 
-          {granularity === 'monthly' ? (
-            <>
-              <div>
-                <label htmlFor="fin-month-from" className="block font-semibold text-[#465A69] mb-1">
-                  Mois Début
-                </label>
-                <select
-                  id="fin-month-from"
-                  value={monthFromIdx}
-                  onChange={(e) => setMonthFromIdx(Number(e.target.value))}
-                  className="erp-input w-full min-h-[38px] text-xs"
-                >
-                  {HISTORICAL_MONTHLY_FINANCE_2026.map((m, idx) => (
-                    <option key={m.month} value={idx}>
-                      {m.monthLabel}
-                    </option>
-                  ))}
-                </select>
+        {/* Context Filters: Granularity (Overview) OR Scenario Parameters (Budget Projections) */}
+        {activeView === 'OVERVIEW' ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-[#EDF2F6] text-xs">
+            <div>
+              <label htmlFor="fin-granularity-select" className="block font-semibold text-[#465A69] mb-1">
+                <Calendar className="w-3.5 h-3.5 inline mr-1" aria-hidden="true" />
+                Périodicité d&apos;Analyse (View)
+              </label>
+              <select
+                id="fin-granularity-select"
+                value={granularity}
+                onChange={(e) => setGranularity(e.target.value as DashboardTimeGranularity)}
+                className="erp-input w-full min-h-[38px] text-xs font-semibold"
+              >
+                <option value="monthly">Monthly — Vue Mensuelle (Jan–Déc 2026)</option>
+                <option value="quarterly">Quarterly — Vue Trimestrielle (T1–T4)</option>
+                <option value="annual">Annual — Vue Annuelle (2024–2026)</option>
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="fin-branch-select" className="block font-semibold text-[#465A69] mb-1">
+                Périmètre Agence
+              </label>
+              <select
+                id="fin-branch-select"
+                value={branchScope}
+                onChange={(e) => setBranchScope(e.target.value)}
+                className="erp-input w-full min-h-[38px] text-xs"
+              >
+                {Object.entries(BRANCH_FACTORS).map(([key, item]) => (
+                  <option key={key} value={key}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {granularity === 'monthly' ? (
+              <>
+                <div>
+                  <label htmlFor="fin-month-from" className="block font-semibold text-[#465A69] mb-1">
+                    Mois Début
+                  </label>
+                  <select
+                    id="fin-month-from"
+                    value={monthFromIdx}
+                    onChange={(e) => setMonthFromIdx(Number(e.target.value))}
+                    className="erp-input w-full min-h-[38px] text-xs"
+                  >
+                    {HISTORICAL_MONTHLY_FINANCE_2026.map((m, idx) => (
+                      <option key={m.month} value={idx}>
+                        {m.monthLabel}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="fin-month-to" className="block font-semibold text-[#465A69] mb-1">
+                    Mois Fin
+                  </label>
+                  <select
+                    id="fin-month-to"
+                    value={monthToIdx}
+                    onChange={(e) => setMonthToIdx(Number(e.target.value))}
+                    className="erp-input w-full min-h-[38px] text-xs"
+                  >
+                    {HISTORICAL_MONTHLY_FINANCE_2026.map((m, idx) => (
+                      <option key={m.month} value={idx}>
+                        {m.monthLabel}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </>
+            ) : (
+              <div className="sm:col-span-2 flex items-end pb-1">
+                <StatusLabel
+                  tone="info"
+                  label={
+                    granularity === 'quarterly'
+                      ? 'Agrégation trimestrielle active : 4 trimestres (T1–T4 2026)'
+                      : 'Comparatif pluriannuel actif : FY 2024, FY 2025 & FY 2026'
+                  }
+                />
               </div>
-              <div>
-                <label htmlFor="fin-month-to" className="block font-semibold text-[#465A69] mb-1">
-                  Mois Fin
-                </label>
-                <select
-                  id="fin-month-to"
-                  value={monthToIdx}
-                  onChange={(e) => setMonthToIdx(Number(e.target.value))}
-                  className="erp-input w-full min-h-[38px] text-xs"
-                >
-                  {HISTORICAL_MONTHLY_FINANCE_2026.map((m, idx) => (
-                    <option key={m.month} value={idx}>
-                      {m.monthLabel}
-                    </option>
-                  ))}
-                </select>
+            )}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 pt-2 border-t border-[#EDF2F6] text-xs">
+            <div>
+              <span className="block font-semibold text-[#465A69] mb-1">
+                <SlidersHorizontal className="w-3.5 h-3.5 inline mr-1" aria-hidden="true" />
+                Scénario Budgétaire Q1
+              </span>
+              <div className="flex gap-1">
+                {(['CONSERVATIVE', 'BASE', 'GROWTH'] as ProjectionScenarioMode[]).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => applyProjectionPreset(mode)}
+                    className={`flex-1 min-h-[36px] px-2 rounded-[5px] border text-[11px] font-semibold ${
+                      projScenario === mode
+                        ? 'bg-[#17446B] text-white border-[#17446B]'
+                        : 'bg-white text-[#172B3A] border-[#D6DFE7] hover:bg-[#F6F8FA]'
+                    }`}
+                  >
+                    {mode === 'CONSERVATIVE' ? 'Prudent' : mode === 'BASE' ? 'Base' : 'Croiss.'}
+                  </button>
+                ))}
               </div>
-            </>
-          ) : (
-            <div className="sm:col-span-2 flex items-end pb-1">
-              <StatusLabel
-                tone="info"
-                label={
-                  granularity === 'quarterly'
-                    ? 'Agrégation trimestrielle active : 4 trimestres (T1–T4 2026)'
-                    : 'Comparatif pluriannuel actif : FY 2024, FY 2025 & FY 2026'
-                }
+            </div>
+
+            <div>
+              <label htmlFor="proj-branch-select" className="block font-semibold text-[#465A69] mb-1">
+                Périmètre Agence
+              </label>
+              <select
+                id="proj-branch-select"
+                value={branchScope}
+                onChange={(e) => setBranchScope(e.target.value)}
+                className="erp-input w-full min-h-[36px] text-xs"
+              >
+                {Object.entries(BRANCH_FACTORS).map(([key, item]) => (
+                  <option key={key} value={key}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="proj-rev-growth" className="block font-semibold text-[#465A69] mb-1">
+                Croissance Revenus : <strong className="text-[#17446B]">{revGrowthOverridePct >= 0 ? '+' : ''}{revGrowthOverridePct}%</strong>
+              </label>
+              <input
+                id="proj-rev-growth"
+                type="range"
+                min={-10}
+                max={25}
+                value={revGrowthOverridePct}
+                onChange={(e) => setRevGrowthOverridePct(Number(e.target.value))}
+                className="w-full accent-[#17446B]"
               />
             </div>
-          )}
-        </div>
+
+            <div>
+              <label htmlFor="proj-burn-infl" className="block font-semibold text-[#465A69] mb-1">
+                Inflation Coûts / Burn : <strong className="text-[#C26D1F]">{burnInflationPct >= 0 ? '+' : ''}{burnInflationPct}%</strong>
+              </label>
+              <input
+                id="proj-burn-infl"
+                type="range"
+                min={-5}
+                max={20}
+                value={burnInflationPct}
+                onChange={(e) => setBurnInflationPct(Number(e.target.value))}
+                className="w-full accent-[#C26D1F]"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="proj-q1-capex" className="block font-semibold text-[#465A69] mb-1">
+                CAPEX Prévu Q1 (XAF)
+              </label>
+              <input
+                id="proj-q1-capex"
+                type="number"
+                step={1000000}
+                min={0}
+                value={plannedQuarterCapexXaf}
+                onChange={(e) => setPlannedQuarterCapexXaf(Math.max(0, Number(e.target.value || 0)))}
+                className="erp-input w-full min-h-[36px] text-xs text-right tabular-nums"
+              />
+            </div>
+          </div>
+        )}
       </div>
+
+      {activeView === 'OVERVIEW' ? (
+        <>
 
       {/* KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -675,6 +1020,220 @@ export const FinancialDashboard: React.FC<FinancialDashboardProps> = ({
           </div>
         </div>
       </div>
+        </>
+      ) : (
+        /* BUDGET PROJECTIONS VIEW: NEXT FISCAL QUARTER (Q1 2027) BURN RATES & REVENUE FORECASTS */
+        <div className="space-y-5">
+          {/* Next Quarter Forecast KPI Strip */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <MetricCard
+              label="Revenus Prévus (Q1 2027)"
+              value={formatXaf(budgetProjectionModel.totalQ1Revenue, locale)}
+              detail={`Moyenne : ${formatXaf(Math.round(budgetProjectionModel.totalQ1Revenue / 3), locale)} / mois`}
+              tone="info"
+            />
+            <MetricCard
+              label="Burn Rate Mensuel Estimé"
+              value={formatXaf(budgetProjectionModel.avgMonthlyBurn, locale)}
+              detail={`Total Q1 (OPEX + Fin. + CAPEX) : ${formatXaf(budgetProjectionModel.totalQ1Burn, locale)}`}
+              tone="warning"
+            />
+            <MetricCard
+              label="Solde Net Prévu Q1 2027"
+              value={formatXaf(budgetProjectionModel.totalQ1NetCash, locale)}
+              detail={
+                budgetProjectionModel.totalQ1NetCash >= 0
+                  ? 'Trésorerie autofinancée (Cash-Flow Positif)'
+                  : 'Déficit net trimestriel à couvrir'
+              }
+              tone={budgetProjectionModel.totalQ1NetCash >= 0 ? 'success' : 'danger'}
+            />
+            <MetricCard
+              label="Couverture Trésorerie (Runway)"
+              value={`${budgetProjectionModel.cashRunwayMonths} Mois`}
+              detail={`Trésorerie fin Mars 2027 : ${formatXaf(budgetProjectionModel.endingQ1Cash, locale)}`}
+              tone={budgetProjectionModel.cashRunwayMonths >= 3 ? 'success' : 'warning'}
+            />
+          </div>
+
+          {/* Recharts Charts Row: Revenue Forecast vs Monthly Burn Rate + Stacked Burn Breakdown */}
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+            {/* Chart 1: Historical Q4 Actuals -> Q1 2027 Revenue Forecast & Monthly Burn Rate */}
+            <div className="erp-panel p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-sm font-bold text-[#172B3A]">
+                    Prévisions de Revenus vs Burn Rate Mensuel (Q4 2026 → Q1 2027)
+                  </h4>
+                  <p className="text-xs text-[#465A69]">
+                    Transition Réalisé Q4 vers Prévisions Prochain Trimestre Fiscal avec flux net
+                  </p>
+                </div>
+                <StatusLabel tone="info" label="Q1 2027 Forecast" />
+              </div>
+
+              <div className="h-[310px] w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <ComposedChart data={budgetProjectionModel.combinedSeries} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
+                    <XAxis dataKey="month" tick={{ fontSize: 11, fill: '#465A69' }} />
+                    <YAxis tickFormatter={formatCompact} tick={{ fontSize: 11, fill: '#465A69' }} width={58} />
+                    <ReferenceLine
+                      x="Déc 26"
+                      stroke="#17446B"
+                      strokeDasharray="4 4"
+                      label={{ value: 'Prévisions Q1 →', position: 'insideTopRight', fill: '#17446B', fontSize: 10 }}
+                    />
+                    <ReferenceLine y={0} stroke="#64748B" strokeDasharray="2 2" />
+                    <Tooltip
+                      formatter={(value: unknown) => `${Math.round(Number(value || 0)).toLocaleString('fr-FR')} XAF`}
+                      contentStyle={{
+                        borderRadius: 6,
+                        border: '1px solid #D6DFE7',
+                        fontSize: 12,
+                        backgroundColor: '#FFFFFF',
+                      }}
+                    />
+                    <Legend wrapperStyle={{ fontSize: 12 }} />
+                    <Bar dataKey="revenueForecast" name="Revenus (Réel / Prévu)" fill="#17446B" radius={[3, 3, 0, 0]} />
+                    <Bar dataKey="monthlyBurnRate" name="Burn Rate Mensuel" fill="#C26D1F" radius={[3, 3, 0, 0]} />
+                    <Line
+                      type="monotone"
+                      dataKey="netCashFlow"
+                      name="Flux Net Mensuel"
+                      stroke="#176448"
+                      strokeWidth={2.5}
+                      dot={{ r: 4 }}
+                    />
+                  </ComposedChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+
+            {/* Chart 2: Stacked Monthly Burn Rate Composition & Cash Reserve Trajectory */}
+            <div className="erp-panel p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-sm font-bold text-[#172B3A]">
+                    Décomposition du Burn Rate Mensuel &amp; Trajectoire Trésorerie
+                  </h4>
+                  <p className="text-xs text-[#465A69]">
+                    Carburant, Masse Salariale, Maintenance Flotte &amp; Autres OPEX / CAPEX
+                  </p>
+                </div>
+                <StatusLabel tone="warning" label="Structure Burn" />
+              </div>
+
+              <div className="h-[310px] w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={budgetProjectionModel.combinedSeries} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
+                    <XAxis dataKey="month" tick={{ fontSize: 11, fill: '#465A69' }} />
+                    <YAxis tickFormatter={formatCompact} tick={{ fontSize: 11, fill: '#465A69' }} width={58} />
+                    <ReferenceLine x="Déc 26" stroke="#17446B" strokeDasharray="4 4" />
+                    <Tooltip
+                      formatter={(value: unknown) => `${Math.round(Number(value || 0)).toLocaleString('fr-FR')} XAF`}
+                      contentStyle={{
+                        borderRadius: 6,
+                        border: '1px solid #D6DFE7',
+                        fontSize: 12,
+                        backgroundColor: '#FFFFFF',
+                      }}
+                    />
+                    <Legend wrapperStyle={{ fontSize: 12 }} />
+                    <Area type="monotone" dataKey="fuelBurn" stackId="burn" name="Carburant" stroke="#C26D1F" fill="#C26D1F" fillOpacity={0.65} />
+                    <Area type="monotone" dataKey="payrollBurn" stackId="burn" name="Personnel" stroke="#17446B" fill="#17446B" fillOpacity={0.65} />
+                    <Area type="monotone" dataKey="maintenanceBurn" stackId="burn" name="Maintenance" stroke="#245E9B" fill="#245E9B" fillOpacity={0.55} />
+                    <Area type="monotone" dataKey="otherAndCapexBurn" stackId="burn" name="OPEX / Fin. / CAPEX" stroke="#A12222" fill="#A12222" fillOpacity={0.45} />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          </div>
+
+          {/* Detailed Next Fiscal Quarter Budget & Burn Table */}
+          <div className="overflow-x-auto border border-[#D6DFE7] rounded-[8px] bg-white">
+            <div className="bg-[#EDF2F6] px-4 py-2.5 text-xs font-bold uppercase tracking-wide text-[#465A69] flex flex-wrap items-center justify-between gap-2">
+              <span>Tableau Prévisionnel — Prochain Trimestre Fiscal (T1 2027)</span>
+              <span>Fourchette de Confiance Revenus : ±9% · Devise : XAF</span>
+            </div>
+            <table className="w-full text-left text-xs sm:text-sm">
+              <thead className="bg-[#F6F8FA] text-[#465A69]">
+                <tr>
+                  <th className="p-3 font-semibold">Mois Prévisionnel</th>
+                  <th className="p-3 font-semibold text-right">Revenu Prévu (Base)</th>
+                  <th className="p-3 font-semibold text-right">Fourchette (Min – Max)</th>
+                  <th className="p-3 font-semibold text-right">Burn Rate Mensuel</th>
+                  <th className="p-3 font-semibold text-right">Ratio Burn / CA</th>
+                  <th className="p-3 font-semibold text-right">Flux Net Prévu</th>
+                  <th className="p-3 font-semibold text-right">Trésorerie Fin Mois</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EDF2F6]">
+                {budgetProjectionModel.nextQuarterForecast.map((row) => (
+                  <tr key={row.month} className="hover:bg-[#F6F8FA]">
+                    <td className="p-3 font-bold text-[#17446B]">{row.month}</td>
+                    <td className="p-3 text-right tabular-nums font-bold text-[#172B3A]">
+                      {formatXaf(row.revenueForecast, locale)}
+                    </td>
+                    <td className="p-3 text-right tabular-nums text-xs text-[#465A69]">
+                      {formatCompact(row.revenueDownside)} – {formatCompact(row.revenueUpside)}
+                    </td>
+                    <td className="p-3 text-right tabular-nums font-semibold text-[#C26D1F]">
+                      {formatXaf(row.monthlyBurnRate, locale)}
+                    </td>
+                    <td className="p-3 text-right tabular-nums text-xs font-semibold">
+                      {row.burnToRevenuePct.toFixed(1)} %
+                    </td>
+                    <td
+                      className={`p-3 text-right tabular-nums font-bold ${
+                        row.netCashFlow >= 0 ? 'text-[#176448]' : 'text-[#A12222]'
+                      }`}
+                    >
+                      {row.netCashFlow >= 0 ? '+' : ''}
+                      {formatXaf(row.netCashFlow, locale)}
+                    </td>
+                    <td className="p-3 text-right tabular-nums font-bold text-[#17446B]">
+                      {formatXaf(row.projectedCash, locale)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot className="bg-[#EAF2FA] font-bold text-xs sm:text-sm text-[#17446B]">
+                <tr>
+                  <td className="p-3">TOTAL Q1 2027</td>
+                  <td className="p-3 text-right tabular-nums">
+                    {formatXaf(budgetProjectionModel.totalQ1Revenue, locale)}
+                  </td>
+                  <td className="p-3 text-right tabular-nums text-xs">
+                    Moy. {formatCompact(Math.round(budgetProjectionModel.totalQ1Revenue / 3))}/mois
+                  </td>
+                  <td className="p-3 text-right tabular-nums text-[#C26D1F]">
+                    {formatXaf(budgetProjectionModel.totalQ1Burn, locale)}
+                  </td>
+                  <td className="p-3 text-right tabular-nums">
+                    {budgetProjectionModel.totalQ1Revenue > 0
+                      ? ((budgetProjectionModel.totalQ1Burn / budgetProjectionModel.totalQ1Revenue) * 100).toFixed(1)
+                      : '0.0'}{' '}
+                    %
+                  </td>
+                  <td
+                    className={`p-3 text-right tabular-nums ${
+                      budgetProjectionModel.totalQ1NetCash >= 0 ? 'text-[#176448]' : 'text-[#A12222]'
+                    }`}
+                  >
+                    {budgetProjectionModel.totalQ1NetCash >= 0 ? '+' : ''}
+                    {formatXaf(budgetProjectionModel.totalQ1NetCash, locale)}
+                  </td>
+                  <td className="p-3 text-right tabular-nums">
+                    {formatXaf(budgetProjectionModel.endingQ1Cash, locale)}
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

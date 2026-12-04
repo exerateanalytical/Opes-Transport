@@ -49,7 +49,8 @@ export type DocumentTemplateKind =
   | 'JOURNAL_VOUCHER'
   | 'TVA_DECLARATION'
   | 'FINANCIAL_PROJECTIONS'
-  | 'AUDIT_TRACEABILITY_REPORT';
+  | 'AUDIT_TRACEABILITY_REPORT'
+  | 'BANK_RECONCILIATION';
 
 export interface DocumentTemplatePayload {
   kind: DocumentTemplateKind;
@@ -151,6 +152,7 @@ export const DOCUMENT_KIND_LABELS: Record<DocumentTemplateKind, string> = {
   TVA_DECLARATION: 'Déclaration TVA (19,25%) & Synthèse Fiscale DGI',
   FINANCIAL_PROJECTIONS: 'Rapport de Projections Financières 12 Mois',
   AUDIT_TRACEABILITY_REPORT: 'Rapport d\'Audit & Chaîne de Traçabilité SHA-256',
+  BANK_RECONCILIATION: 'État de Rapprochement Bancaire & Position de Change SYSCOHADA',
 };
 
 export const DocumentTemplateModal: React.FC<{
