@@ -47,11 +47,17 @@ import {
 import { DocumentGeneratorCenter } from './DocumentGeneratorCenter';
 import { TaxReconciliation } from './TaxReconciliation';
 import { BankReconciliation } from './BankReconciliation';
+import { RecurringTransactions } from './RecurringTransactions';
+import { FixedAssetRegister } from './FixedAssetRegister';
 import {
   GeneratedDocumentRecord,
   buildCompleteLiassePdfDocument,
   generateBrandedPdf,
 } from '../../services/accounting/DocumentGenerator';
+import {
+  ImmutablePeriodSnapshot,
+  buildInitialSeedSnapshots,
+} from '../../services/accounting/PeriodClosingService';
 import {
   StructuredDocumentTable,
   exportCompleteSyscohadaExcelPack,
@@ -64,6 +70,7 @@ import {
   ArrowLeftRight,
   BarChart3,
   BookOpen,
+  Building2,
   CheckCircle2,
   FileCheck2,
   FileSpreadsheet,
@@ -72,6 +79,7 @@ import {
   Lock,
   Plus,
   Printer,
+  Repeat,
   RotateCcw,
   ShieldCheck,
   TrendingUp,
@@ -87,6 +95,8 @@ type AccountingTab =
   | 'STATEMENTS'
   | 'ANALYTICAL'
   | 'JOURNALS'
+  | 'RECURRING'
+  | 'FIXED_ASSETS'
   | 'COA'
   | 'SUBLEDGERS'
   | 'BANK_RECON'
@@ -171,7 +181,11 @@ export const SyscohadaAccountingSuite: React.FC<SyscohadaAccountingSuiteProps> =
   const [accounts, setAccounts] = useState<SyscohadaGlAccount[]>(INITIAL_SYSCOHADA_ACCOUNTS);
   const [journals, setJournals] = useState<SyscohadaJournalEntry[]>(INITIAL_SYSCOHADA_JOURNALS);
   const [subledgers, setSubledgers] = useState<SubledgerItemRecord[]>(INITIAL_SUBLEDGER_ITEMS);
+  const [fixedAssets, setFixedAssets] = useState<FixedAssetRecord[]>(INITIAL_FIXED_ASSETS);
   const [periods, setPeriods] = useState<FiscalPeriodRecord[]>(INITIAL_FISCAL_PERIODS);
+  const [periodSnapshots, setPeriodSnapshots] = useState<ImmutablePeriodSnapshot[]>(() =>
+    buildInitialSeedSnapshots(INITIAL_FISCAL_PERIODS, INITIAL_SYSCOHADA_ACCOUNTS, INITIAL_SYSCOHADA_JOURNALS)
+  );
   const [generatedDocs, setGeneratedDocs] = useState<GeneratedDocumentRecord[]>([]);
   const [banner, setBanner] = useState<{ tone: 'success' | 'warning' | 'danger' | 'info'; text: string } | null>(null);
 
@@ -1051,6 +1065,81 @@ export const SyscohadaAccountingSuite: React.FC<SyscohadaAccountingSuiteProps> =
     });
   };
 
+  const handleSafeAddJournal = (entry: SyscohadaJournalEntry) => {
+    const lockedPeriod = periods.find(
+      (p) =>
+        p.status === 'HARD_CLOSED' &&
+        (p.periodCode === entry.periodCode || (entry.postingDate >= p.startDate && entry.postingDate <= p.endDate))
+    );
+    if (lockedPeriod) {
+      setBanner({
+        tone: 'danger',
+        text: `Écriture ${entry.journalNo} refusée : la période fiscale ${lockedPeriod.periodCode} est définitivement clôturée (HARD_CLOSED) et scellée par snapshot immuable.`,
+      });
+      onRecordAudit({
+        eventKey: `LCK-${Date.now().toString().slice(-5)}`,
+        actor: `${roleCode.toLowerCase()}.user`,
+        role: roleCode,
+        command: 'accounting.gl.period-lock-enforced',
+        decision: 'DENY',
+        reason: `BLOCKED_POSTING_${entry.journalNo}_INTO_${lockedPeriod.periodCode}`,
+      });
+      return;
+    }
+    setJournals((prev) => [entry, ...prev]);
+  };
+
+  const handleSealPeriodClose = (
+    periodCode: string,
+    nextStatus: FiscalPeriodRecord['status'],
+    snapshot: ImmutablePeriodSnapshot,
+    memo: string
+  ) => {
+    setPeriods((prev) =>
+      prev.map((p) =>
+        p.periodCode === periodCode
+          ? {
+              ...p,
+              status: nextStatus,
+              closedBy: snapshot.sealedBy,
+              closedAt: snapshot.sealedAtIso.slice(0, 16).replace('T', ' '),
+              checks:
+                nextStatus === 'HARD_CLOSED'
+                  ? p.checks.map((c) => ({ ...c, passed: true }))
+                  : p.checks,
+            }
+          : p
+      )
+    );
+    setPeriodSnapshots((prev) => [snapshot, ...prev]);
+    setBanner({
+      tone: 'success',
+      text: `Période ${periodCode} passée en ${nextStatus} — Snapshot immuable ${snapshot.snapshotId} scellé (${snapshot.hashAlgorithm}: ${snapshot.sha256Seal.slice(0, 14)}…).`,
+    });
+    onRecordAudit({
+      eventKey: `SNP-${snapshot.sha256Seal.slice(0, 6).toUpperCase()}`,
+      actor: `${roleCode.toLowerCase()}.user`,
+      role: roleCode,
+      command: 'accounting.gl.seal-period-snapshot',
+      decision: 'ALLOW',
+      reason: `${periodCode}_${nextStatus}_${snapshot.snapshotId}`,
+    });
+    logCustomAuditEvent({
+      category: 'SYSTEM_MOD',
+      module: 'M32-GL-CLOSE',
+      actor: `${roleCode.toLowerCase()}.user`,
+      role: roleCode,
+      branchId,
+      action: `SEAL_IMMUTABLE_SNAPSHOT_${nextStatus}`,
+      entityRef: snapshot.snapshotId,
+      summary: `Clôture ${periodCode} (${nextStatus}) — Snapshot SHA-256 ${snapshot.sha256Seal.slice(0, 16)}… · ${memo}`,
+      amountXaf: snapshot.totals.totalActifNetXaf,
+      beforeState: `PERIOD_${periodCode}_OPEN`,
+      afterState: `${nextStatus}_${snapshot.snapshotId}`,
+      decision: 'ALLOW',
+    });
+  };
+
   // Aging buckets for active subledger type
   const filteredSubledgers = subledgers.filter((s) => s.type === subledgerFilter);
   const agingBuckets = useMemo(() => {
@@ -1069,6 +1158,8 @@ export const SyscohadaAccountingSuite: React.FC<SyscohadaAccountingSuiteProps> =
   const tabs: { id: AccountingTab; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'ANALYTICS', label: 'Financial Analytics (Recharts)', Icon: BarChart3 },
     { id: 'JOURNALS', label: 'General Ledger (Grand Livre)', Icon: BookOpen },
+    { id: 'RECURRING', label: 'Écritures Récurrentes', Icon: Repeat },
+    { id: 'FIXED_ASSETS', label: 'Immobilisations & Amort.', Icon: Building2 },
     { id: 'STATEMENTS', label: 'États SYSCOHADA & Notes', Icon: Scale },
     { id: 'ANALYTICAL', label: 'Analytique (Agences/Axes)', Icon: TrendingUp },
     { id: 'COA', label: 'Plan Comptable (1–8)', Icon: FileText },
@@ -2011,6 +2102,7 @@ export const SyscohadaAccountingSuite: React.FC<SyscohadaAccountingSuiteProps> =
           accounts={accounts}
           journals={journals}
           periods={periods}
+          periodSnapshots={periodSnapshots}
           statements={statements}
           auditChain={auditChain}
           roleCode={roleCode}
@@ -2020,7 +2112,7 @@ export const SyscohadaAccountingSuite: React.FC<SyscohadaAccountingSuiteProps> =
           backendStatus={backendStatus}
           letterhead={letterhead}
           initialSubView={activePageId === 'M32-P04' ? 'PERIOD_CLOSE' : 'LEDGER'}
-          onAddJournal={(entry) => setJournals((prev) => [entry, ...prev])}
+          onAddJournal={handleSafeAddJournal}
           onApproveJournal={(jid) => {
             const target = journals.find((x) => x.id === jid);
             if (target) handleApproveJournal(target);
@@ -2046,6 +2138,8 @@ export const SyscohadaAccountingSuite: React.FC<SyscohadaAccountingSuiteProps> =
               reason: `${pCode}_${nextStatus}`,
             });
           }}
+          onSealPeriodClose={handleSealPeriodClose}
+          onReopenPeriod={(pCode, reason) => handlePeriodTransition(pCode, 'OPEN', reason)}
           onOpenDocument={onOpenDocument}
           onRecordAudit={onRecordAudit}
           onDocumentGenerated={handleRecordGeneratedDoc}
@@ -2347,6 +2441,42 @@ export const SyscohadaAccountingSuite: React.FC<SyscohadaAccountingSuiteProps> =
         </div>
       )}
 
+      {/* 5A. RECURRING TRANSACTIONS (RENT, SUBSCRIPTIONS, SALARIES, INSURANCE) */}
+      {activeTab === 'RECURRING' && (
+        <RecurringTransactions
+          accounts={accounts}
+          journals={journals}
+          periods={periods}
+          roleCode={roleCode}
+          branchId={branchId}
+          locale={locale}
+          letterhead={letterhead}
+          onAddJournal={handleSafeAddJournal}
+          onOpenDocument={onOpenDocument}
+          onRecordAudit={onRecordAudit}
+          onDocumentGenerated={handleRecordGeneratedDoc}
+        />
+      )}
+
+      {/* 5A-2. FIXED ASSET REGISTER & SYSCOHADA DEPRECIATION SCHEDULES */}
+      {activeTab === 'FIXED_ASSETS' && (
+        <FixedAssetRegister
+          assets={fixedAssets}
+          accounts={accounts}
+          journals={journals}
+          periods={periods}
+          roleCode={roleCode}
+          branchId={branchId}
+          locale={locale}
+          letterhead={letterhead}
+          onUpdateAssets={setFixedAssets}
+          onAddJournal={handleSafeAddJournal}
+          onOpenDocument={onOpenDocument}
+          onRecordAudit={onRecordAudit}
+          onDocumentGenerated={handleRecordGeneratedDoc}
+        />
+      )}
+
       {/* 5B. BANK RECONCILIATION & MULTI-CURRENCY FX DESK (521/471/571 + 676/776) */}
       {activeTab === 'BANK_RECON' && (
         <BankReconciliation
@@ -2356,7 +2486,7 @@ export const SyscohadaAccountingSuite: React.FC<SyscohadaAccountingSuiteProps> =
           branchId={branchId}
           locale={locale}
           letterhead={letterhead}
-          onAddJournal={(entry) => setJournals((prev) => [entry, ...prev])}
+          onAddJournal={handleSafeAddJournal}
           onLettrageLine={(jid, lineId, code) => {
             setJournals((prev) =>
               prev.map((j) =>
@@ -2383,7 +2513,7 @@ export const SyscohadaAccountingSuite: React.FC<SyscohadaAccountingSuiteProps> =
           branchId={branchId}
           locale={locale}
           letterhead={letterhead}
-          onAddJournal={(entry) => setJournals((prev) => [entry, ...prev])}
+          onAddJournal={handleSafeAddJournal}
           onOpenDocument={onOpenDocument}
           onRecordAudit={onRecordAudit}
           onDocumentGenerated={handleRecordGeneratedDoc}
@@ -2402,7 +2532,7 @@ export const SyscohadaAccountingSuite: React.FC<SyscohadaAccountingSuiteProps> =
             branchId={branchId}
             locale={locale}
             letterhead={letterhead}
-            onAddJournal={(entry) => setJournals((prev) => [entry, ...prev])}
+            onAddJournal={handleSafeAddJournal}
             onOpenDocument={onOpenDocument}
             onRecordAudit={onRecordAudit}
             onDocumentGenerated={handleRecordGeneratedDoc}

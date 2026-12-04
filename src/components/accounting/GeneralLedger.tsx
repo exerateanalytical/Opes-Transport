@@ -30,6 +30,11 @@ import {
 } from '../../utils/documentExporters';
 import { BackendConnectionStatus } from '../../api/erpClient';
 import { GeneralLedgerModule } from './GeneralLedgerModule';
+import { PeriodClosingWorkflow } from './PeriodClosingWorkflow';
+import {
+  ImmutablePeriodSnapshot,
+  validateFiscalPeriodForClose,
+} from '../../services/accounting/PeriodClosingService';
 import {
   BookOpen,
   Calendar,
@@ -42,6 +47,7 @@ import {
   Printer,
   RotateCcw,
   Search,
+  ShieldCheck,
   Unlock,
 } from 'lucide-react';
 
@@ -49,6 +55,7 @@ export interface GeneralLedgerProps {
   accounts: SyscohadaGlAccount[];
   journals: SyscohadaJournalEntry[];
   periods: FiscalPeriodRecord[];
+  periodSnapshots: ImmutablePeriodSnapshot[];
   statements: ComputedSyscohadaStatements;
   auditChain: AuditChainEntry[];
   roleCode: string;
@@ -63,6 +70,13 @@ export interface GeneralLedgerProps {
   onReverseJournal: (entry: SyscohadaJournalEntry) => void;
   onLettrageLine: (journalId: string, lineId: string, code: string) => void;
   onUpdatePeriodStatus: (periodCode: string, nextStatus: FiscalPeriodRecord['status']) => void;
+  onSealPeriodClose: (
+    periodCode: string,
+    nextStatus: FiscalPeriodRecord['status'],
+    snapshot: ImmutablePeriodSnapshot,
+    memo: string
+  ) => void;
+  onReopenPeriod: (periodCode: string, reason: string) => void;
   onOpenDocument: (doc: DocumentTemplatePayload) => void;
   onRecordAudit: (entry: Omit<AuditChainEntry, 'seq' | 'digest' | 'timestampIso'>) => void;
   onDocumentGenerated?: (rec: GeneratedDocumentRecord) => void;
@@ -92,6 +106,7 @@ export const GeneralLedger: React.FC<GeneralLedgerProps> = ({
   accounts,
   journals,
   periods,
+  periodSnapshots,
   statements,
   auditChain,
   roleCode,
@@ -106,12 +121,18 @@ export const GeneralLedger: React.FC<GeneralLedgerProps> = ({
   onReverseJournal,
   onLettrageLine,
   onUpdatePeriodStatus,
+  onSealPeriodClose,
+  onReopenPeriod,
   onOpenDocument,
   onRecordAudit,
   onDocumentGenerated,
 }) => {
-  const [workspaceMode, setWorkspaceMode] = useState<'LEDGER_VIEW' | 'JOURNAL_COMPOSER'>(
-    initialSubView === 'JOURNALS' ? 'JOURNAL_COMPOSER' : 'LEDGER_VIEW'
+  const [workspaceMode, setWorkspaceMode] = useState<'LEDGER_VIEW' | 'PERIOD_CLOSING' | 'JOURNAL_COMPOSER'>(
+    initialSubView === 'PERIOD_CLOSE'
+      ? 'PERIOD_CLOSING'
+      : initialSubView === 'JOURNALS'
+        ? 'JOURNAL_COMPOSER'
+        : 'LEDGER_VIEW'
   );
 
   // Filterable date range & ledger filters
@@ -199,7 +220,15 @@ export const GeneralLedger: React.FC<GeneralLedgerProps> = ({
     return { debit, credit, net: debit - credit, balanced: debit === credit };
   }, [filteredRows]);
 
-  // Direct 'Close Period' action updating the shared accounting data store
+  // Live pre-close validation summary for top bar badge & Close Period action
+  const selectedPeriodValidation = useMemo(() => {
+    if (!selectedPeriod) return null;
+    const stage: 'SOFT_CLOSED' | 'HARD_CLOSED' =
+      selectedPeriod.status === 'OPEN' ? 'SOFT_CLOSED' : 'HARD_CLOSED';
+    return validateFiscalPeriodForClose(selectedPeriod, periods, accounts, journals, stage);
+  }, [selectedPeriod, periods, accounts, journals]);
+
+  // Clicking 'Close Period' enforces full data validation inside the Period Closing & Immutable Snapshot workflow
   const handleClosePeriodAction = () => {
     if (!selectedPeriod) return;
     if (!canClosePeriod) {
@@ -210,36 +239,27 @@ export const GeneralLedger: React.FC<GeneralLedgerProps> = ({
       return;
     }
 
+    setWorkspaceMode('PERIOD_CLOSING');
+
     if (selectedPeriod.status === 'HARD_CLOSED') {
       setBanner({
         tone: 'info',
-        text: `La période ${selectedPeriod.periodCode} (${selectedPeriod.label}) est déjà définitivement clôturée (HARD_CLOSED).`,
+        text: `La période ${selectedPeriod.periodCode} est déjà clôturée (HARD_CLOSED). Consultez son snapshot immuable scellé ci-dessous.`,
       });
       return;
     }
 
-    const pendingCount = journals.filter(
-      (j) => j.periodCode === selectedPeriod.periodCode && j.status === 'PENDING_APPROVAL'
-    ).length;
-
-    if (selectedPeriod.status === 'SOFT_CLOSED' && pendingCount > 0) {
+    if (selectedPeriodValidation && !selectedPeriodValidation.canProceed) {
       setBanner({
         tone: 'warning',
-        text: `Clôture définitive bloquée : ${pendingCount} écriture(s) en attente de visa sur ${selectedPeriod.periodCode}. Approuvez-les d'abord.`,
+        text: `Validation pré-clôture requise sur ${selectedPeriod.periodCode} : ${selectedPeriodValidation.blockingFailures} contrôle(s) bloquant(s) détecté(s). Résolvez-les dans le workflow ci-dessous avant le scellement.`,
       });
       return;
     }
 
-    const nextStatus: FiscalPeriodRecord['status'] =
-      selectedPeriod.status === 'OPEN' ? 'SOFT_CLOSED' : 'HARD_CLOSED';
-
-    onUpdatePeriodStatus(selectedPeriod.periodCode, nextStatus);
     setBanner({
-      tone: 'success',
-      text:
-        nextStatus === 'SOFT_CLOSED'
-          ? `Période ${selectedPeriod.periodCode} passée en pré-clôture (SOFT_CLOSED) dans le registre comptable. Cliquez à nouveau sur "Close Period" pour verrouillage définitif (HARD_CLOSED).`
-          : `Période ${selectedPeriod.periodCode} définitivement clôturée (HARD_CLOSED) dans le registre comptable SYSCOHADA.`,
+      tone: 'info',
+      text: `Contrôles de validation prêts pour ${selectedPeriod.periodCode} (${selectedPeriodValidation?.passedCount}/${selectedPeriodValidation?.totalRules}). Confirmez l'attestation ci-dessous pour générer le snapshot immuable SHA-256.`,
     });
   };
 
@@ -319,16 +339,16 @@ export const GeneralLedger: React.FC<GeneralLedgerProps> = ({
 
           <button
             type="button"
-            disabled={!selectedPeriod || selectedPeriod.status === 'HARD_CLOSED' || !canClosePeriod}
+            disabled={!selectedPeriod || !canClosePeriod}
             onClick={handleClosePeriodAction}
             className="erp-btn-primary min-h-[40px] px-4 text-xs inline-flex items-center gap-1.5"
           >
             <Lock className="w-4 h-4" aria-hidden="true" />
             <span>
               {selectedPeriod?.status === 'HARD_CLOSED'
-                ? 'Period Closed'
+                ? 'View Closed Snapshot'
                 : selectedPeriod?.status === 'SOFT_CLOSED'
-                  ? 'Close Period (Hard Lock)'
+                  ? 'Validate & Hard Close'
                   : 'Close Period'}
             </span>
           </button>
@@ -352,7 +372,7 @@ export const GeneralLedger: React.FC<GeneralLedgerProps> = ({
         </div>
       </div>
 
-      {/* Mode Switcher: Clean General Ledger Table vs Full Journal Composer / Period Checklist */}
+      {/* Mode Switcher: Transaction Ledger vs Period Closing & Snapshots vs Full Journal Composer */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap gap-2">
           <button
@@ -369,6 +389,18 @@ export const GeneralLedger: React.FC<GeneralLedgerProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => setWorkspaceMode('PERIOD_CLOSING')}
+            className={`min-h-[38px] px-3.5 text-xs font-semibold rounded-[6px] border inline-flex items-center gap-1.5 ${
+              workspaceMode === 'PERIOD_CLOSING'
+                ? 'bg-[#17446B] text-white border-[#17446B]'
+                : 'bg-white text-[#172B3A] border-[#D6DFE7] hover:bg-[#F6F8FA]'
+            }`}
+          >
+            <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+            <span>Period Closing &amp; Snapshots ({periodSnapshots.length})</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setWorkspaceMode('JOURNAL_COMPOSER')}
             className={`min-h-[38px] px-3.5 text-xs font-semibold rounded-[6px] border inline-flex items-center gap-1.5 ${
               workspaceMode === 'JOURNAL_COMPOSER'
@@ -377,7 +409,7 @@ export const GeneralLedger: React.FC<GeneralLedgerProps> = ({
             }`}
           >
             <Layers className="w-4 h-4" aria-hidden="true" />
-            <span>Saisie Pièces, Comptes en T &amp; Checklist Clôture</span>
+            <span>Saisie Pièces &amp; Comptes en T</span>
           </button>
         </div>
 
@@ -742,6 +774,26 @@ export const GeneralLedger: React.FC<GeneralLedgerProps> = ({
             </table>
           </div>
         </>
+      ) : workspaceMode === 'PERIOD_CLOSING' ? (
+        <PeriodClosingWorkflow
+          accounts={accounts}
+          journals={journals}
+          periods={periods}
+          statements={statements}
+          snapshots={periodSnapshots}
+          selectedPeriodCode={targetPeriodCode}
+          onSelectPeriodCode={setTargetPeriodCode}
+          roleCode={roleCode}
+          branchId={branchId}
+          locale={locale}
+          letterhead={letterhead}
+          onApproveJournal={onApproveJournal}
+          onSealPeriodClose={onSealPeriodClose}
+          onReopenPeriod={onReopenPeriod}
+          onOpenDocument={onOpenDocument}
+          onRecordAudit={onRecordAudit}
+          onDocumentGenerated={onDocumentGenerated}
+        />
       ) : (
         <GeneralLedgerModule
           accounts={accounts}

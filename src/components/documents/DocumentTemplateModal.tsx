@@ -50,7 +50,10 @@ export type DocumentTemplateKind =
   | 'TVA_DECLARATION'
   | 'FINANCIAL_PROJECTIONS'
   | 'AUDIT_TRACEABILITY_REPORT'
-  | 'BANK_RECONCILIATION';
+  | 'BANK_RECONCILIATION'
+  | 'PERIOD_CLOSE_SNAPSHOT'
+  | 'FIXED_ASSET_REGISTER'
+  | 'RECURRING_SCHEDULE';
 
 export interface DocumentTemplatePayload {
   kind: DocumentTemplateKind;
@@ -153,6 +156,9 @@ export const DOCUMENT_KIND_LABELS: Record<DocumentTemplateKind, string> = {
   FINANCIAL_PROJECTIONS: 'Rapport de Projections Financières 12 Mois',
   AUDIT_TRACEABILITY_REPORT: 'Rapport d\'Audit & Chaîne de Traçabilité SHA-256',
   BANK_RECONCILIATION: 'État de Rapprochement Bancaire & Position de Change SYSCOHADA',
+  PERIOD_CLOSE_SNAPSHOT: 'Certificat de Clôture de Période & Snapshot Immuable SHA-256',
+  FIXED_ASSET_REGISTER: 'Registre des Immobilisations & Tableau d\'Amortissements SYSCOHADA (Note 3)',
+  RECURRING_SCHEDULE: 'Plan des Écritures Récurrentes Automatisées SYSCOHADA',
 };
 
 export const DocumentTemplateModal: React.FC<{
