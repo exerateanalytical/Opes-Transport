@@ -867,6 +867,142 @@ export function lookupVerificationRecord(refRaw: string, docTypeHint?: string): 
       summary: 'Tracked Interurban Parcel Waybill · Sealed Barcoded Dispatch Custody Active',
     };
   }
+  if (ref.startsWith('BILAN-') || ref.startsWith('LIASSE-') || ref.startsWith('NOTES-')) {
+    return {
+      ref,
+      docType: 'BILAN_SYSCOHADA',
+      title: ref.startsWith('NOTES-')
+        ? 'Notes Annexes SYSCOHADA Révisé (N1–N10)'
+        : 'Bilan SYSCOHADA Révisé Certifié (Actif & Passif)',
+      issuedAt: '2026-12-03 (Africa/Douala)',
+      branch: 'Direction Comptable & Audit HQ',
+      status: 'CERTIFIÉ ÉQUILIBRÉ (0 XAF)',
+      summary: 'État patrimonial conforme AUDCIF OHADA — Actif Net = Passif vérifié par le Grand Livre.',
+    };
+  }
+  if (ref.startsWith('CDR-') || ref.startsWith('BI-EXEC-') || ref.startsWith('ANA-')) {
+    return {
+      ref,
+      docType: 'COMPTE_RESULTAT_SYSCOHADA',
+      title: ref.startsWith('ANA-')
+        ? 'Compte de Résultat Analytique par Agence & Corridor'
+        : 'Compte de Résultat & SIG SYSCOHADA',
+      issuedAt: '2026-12-03 (Africa/Douala)',
+      branch: 'Direction Financière & BI',
+      status: 'CERTIFIÉ OHADA',
+      summary: 'Soldes Intermédiaires de Gestion (CA, VA, EBE, Résultat d’Exploitation & Résultat Net).',
+    };
+  }
+  if (ref.startsWith('RAPP-')) {
+    return {
+      ref,
+      docType: 'BALANCE_GENERALE',
+      title: 'État de Rapprochement Bancaire Certifié (521)',
+      issuedAt: '2026-12-03 (Africa/Douala)',
+      branch: 'Direction Trésorerie & Banques CEMAC',
+      status: 'RAPPROCHEMENT VÉRIFIÉ',
+      summary: 'Contrôle des opérations pointées et suspens entre le Grand Livre 521 et le relevé bancaire.',
+    };
+  }
+  if (ref.startsWith('NDF-')) {
+    return {
+      ref,
+      docType: 'JOURNAL_VOUCHER',
+      title: 'Bon de Note de Frais & Per Diem (Classe 6)',
+      issuedAt: '2026-12-03 (Africa/Douala)',
+      branch: 'Contrôle Administratif & Dépenses',
+      status: 'APPROUVÉ MAKER-CHECKER',
+      summary: 'Note de frais vérifiée avec pièces justificatives NIU et imputation comptable SYSCOHADA.',
+    };
+  }
+  if (ref.startsWith('BDG-')) {
+    return {
+      ref,
+      docType: 'FINANCIAL_PROJECTIONS',
+      title: 'Rapport d’Exécution Budgétaire & Écarts (M36)',
+      issuedAt: '2026-12-03 (Africa/Douala)',
+      branch: 'Contrôle de Gestion HQ',
+      status: 'EXÉCUTION SUIVIE',
+      summary: 'Comparatif Budget Alloué vs Réalisé YTD et Engagements Commandes par département.',
+    };
+  }
+  if (ref.startsWith('TFT-')) {
+    return {
+      ref,
+      docType: 'FLUX_TRESORERIE',
+      title: 'Tableau des Flux de Trésorerie (TFT OHADA)',
+      issuedAt: '2026-12-03 (Africa/Douala)',
+      branch: 'Direction Trésorerie CEMAC',
+      status: 'RÉCONCILIÉ BANQUE & CAISSE',
+      summary: 'Flux d’exploitation, d’investissement et de financement réconciliés avec la Classe 5.',
+    };
+  }
+  if (ref.startsWith('BAL-') || ref.startsWith('GL-')) {
+    return {
+      ref,
+      docType: ref.startsWith('BAL-') ? 'BALANCE_GENERALE' : 'GRAND_LIVRE',
+      title: ref.startsWith('BAL-') ? 'Balance Générale des Comptes (6 Colonnes)' : 'Grand Livre Général Analytique',
+      issuedAt: '2026-12-03 (Africa/Douala)',
+      branch: 'Direction Comptable HQ',
+      status: 'ÉQUILIBRE DÉBIT = CRÉDIT',
+      summary: 'Extrait certifié du Grand Livre SYSCOHADA (Classes 1 à 8) avec contrôle d’intégrité.',
+    };
+  }
+  if (ref.startsWith('TVA-')) {
+    return {
+      ref,
+      docType: 'TVA_DECLARATION',
+      title: 'Déclaration Fiscale TVA (19.25%), IS & CNPS',
+      issuedAt: '2026-12-03 (Africa/Douala)',
+      branch: 'Conformité Fiscale DGI Cameroun',
+      status: 'PRÊT POUR DÉPÔT DGI',
+      summary: 'Liquidation mensuelle TVA 17.5% + CAC 10%, acomptes IS et cotisations CNPS.',
+    };
+  }
+  if (ref.startsWith('PROJ-')) {
+    return {
+      ref,
+      docType: 'FINANCIAL_PROJECTIONS',
+      title: 'Prévisions Financières & Plan de Trésorerie 12 Mois',
+      issuedAt: '2026-12-03 (Africa/Douala)',
+      branch: 'Contrôle de Gestion & Stratégie',
+      status: 'SCÉNARIO APPROUVÉ',
+      summary: 'Modélisation prévisionnelle 12 mois (CA, EBE, Résultat Net & Trésorerie de clôture).',
+    };
+  }
+  if (ref.startsWith('AUD-')) {
+    return {
+      ref,
+      docType: 'AUDIT_TRACEABILITY_REPORT',
+      title: 'Certificat de Piste d’Audit & Chaîne SHA-256',
+      issuedAt: '2026-12-03 (Africa/Douala)',
+      branch: 'Audit Interne & Commissariat aux Comptes',
+      status: 'CHAÎNE INTÈGRE (0 ALTÉRATION)',
+      summary: 'Vérification cryptographique SHA-256 des pièces comptables et séparation Maker-Checker.',
+    };
+  }
+  if (ref.startsWith('IMM-')) {
+    return {
+      ref,
+      docType: 'BILAN_SYSCOHADA',
+      title: 'Registre des Immobilisations & Amortissements (Cl. 2)',
+      issuedAt: '2026-12-03 (Africa/Douala)',
+      branch: 'Patrimoine Flotte & Immobilisations',
+      status: 'DOTATIONS À JOUR',
+      summary: 'Annexe N3 OHADA — Valeur Brute, Amortissements Cumulés (28xx) et VNC.',
+    };
+  }
+  if (/^(VE|AC|BQ|CA|PA|OD|AN)-20/.test(ref)) {
+    return {
+      ref,
+      docType: 'JOURNAL_VOUCHER',
+      title: 'Pièce Comptable de Journal SYSCOHADA',
+      issuedAt: '2026-12-03 (Africa/Douala)',
+      branch: 'Comptabilité Générale HQ',
+      status: 'VALIDÉE & CHAÎNÉE SHA-256',
+      summary: 'Écriture comptable équilibrée (Débit = Crédit) approuvée selon séparation Maker-Checker.',
+    };
+  }
   if (ref.startsWith('REC-') || ref.startsWith('FORM-') || docTypeHint === 'FILLED_FORM') {
     return {
       ref,

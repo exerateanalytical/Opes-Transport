@@ -114,6 +114,65 @@ public class FinanceController {
         return Map.of("journalId", journalId, "status", "POSTED", "currency", "XAF");
     }
 
+    @PostMapping("/accounting/accounts")
+    @ResponseStatus(HttpStatus.CREATED)
+    public Map<String, Object> createAccount(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestBody Map<String, Object> body
+    ) {
+        ActorContext actor = actorResolver.resolve(jwt, null, null);
+        return accounting.createGlAccount(
+            actor,
+            String.valueOf(body.getOrDefault("code", "")),
+            String.valueOf(body.getOrDefault("name", "")),
+            String.valueOf(body.getOrDefault("accountType", "EXPENSE")),
+            Boolean.parseBoolean(String.valueOf(body.getOrDefault("controlAccount", "false")))
+        );
+    }
+
+    @PostMapping("/accounting/journals/{journalId}/reverse")
+    @ResponseStatus(HttpStatus.CREATED)
+    public Map<String, Object> reverseJournal(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable UUID journalId,
+            @RequestBody(required = false) Map<String, Object> body
+    ) {
+        ActorContext actor = actorResolver.resolve(jwt, null, null);
+        String reason = body == null ? "Correction SYSCOHADA" : String.valueOf(body.getOrDefault("reason", "Correction SYSCOHADA"));
+        return accounting.reversePostedJournal(actor, journalId, reason);
+    }
+
+    @GetMapping("/accounting/statements/summary")
+    public Map<String, Object> getSyscohadaStatements(@AuthenticationPrincipal Jwt jwt) {
+        ActorContext actor = actorResolver.resolve(jwt, null, null);
+        var decision = policy.decide(actor, "accounting.m32-p05.read", actor.scopeId(), null, false, UUID.randomUUID());
+        if (!decision.allowed()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, decision.safeReason());
+        }
+        return accounting.computeTrialBalanceAndStatements();
+    }
+
+    @GetMapping(value = "/accounting/statements/fec", produces = "text/tab-separated-values")
+    public String exportFecAuditFile(@AuthenticationPrincipal Jwt jwt) {
+        ActorContext actor = actorResolver.resolve(jwt, null, null);
+        var decision = policy.decide(actor, "accounting.m32-p05.read", actor.scopeId(), null, false, UUID.randomUUID());
+        if (!decision.allowed()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, decision.safeReason());
+        }
+        return accounting.generateFecAuditExtract();
+    }
+
+    @PostMapping("/accounting/periods/{periodId}/close")
+    public Map<String, Object> closePeriod(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable UUID periodId,
+            @RequestBody(required = false) Map<String, Object> body
+    ) {
+        ActorContext actor = actorResolver.resolve(jwt, null, null);
+        String target = body == null ? "SOFT_CLOSED" : String.valueOf(body.getOrDefault("status", "SOFT_CLOSED"));
+        return accounting.closeFiscalPeriod(actor, periodId, target);
+    }
+
     @PostMapping("/cash/shifts/{shiftId}/blind-count")
     @Transactional
     public Map<String, Object> submitBlindCashCount(

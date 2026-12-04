@@ -1259,6 +1259,8 @@ export const UniversalAppShell: React.FC = () => {
                   locale={locale}
                   isOffline={isOffline}
                   tasks={tasks}
+                  auditChain={auditChain}
+                  letterhead={letterheadConfig}
                   onClaimTask={handleClaimTask}
                   onDecideTask={handleDecideTask}
                   onNavigateModulePage={(moduleId, pageId) =>

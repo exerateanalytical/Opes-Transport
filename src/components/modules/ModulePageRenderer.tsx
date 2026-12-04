@@ -5,7 +5,6 @@ import {
   SYNTHETIC_TRIPS,
   SYNTHETIC_PARCELS,
   SYNTHETIC_EMPLOYEES,
-  SYNTHETIC_SYSCOHADA_ACCOUNTS,
   SYNTHETIC_VEHICLES,
   SYNTHETIC_WORK_ORDERS,
   SYNTHETIC_CORRIDORS,
@@ -17,6 +16,13 @@ import {
   VehicleRecord,
   AuditChainEntry,
 } from '../../data/domainSeedData';
+import {
+  INITIAL_SYSCOHADA_ACCOUNTS,
+  INITIAL_SYSCOHADA_JOURNALS,
+  HISTORICAL_MONTHLY_FINANCE_2026,
+  computeSyscohadaStatements,
+} from '../../data/syscohadaData';
+import { exportCompleteSyscohadaExcelPack } from '../../utils/documentExporters';
 import {
   canRoleReadPage,
   evaluateActionPolicy,
@@ -31,7 +37,6 @@ import {
   executeModuleCommandApi,
   fetchModuleEntityRowsApi,
   insertModuleEntityRowApi,
-  postSyscohadaJournalApi,
   submitBlindCashCountApi,
 } from '../../api/erpClient';
 import {
@@ -43,7 +48,6 @@ import {
   SeatMapAndList,
   ReceiptPreview,
   CsvExportButton,
-  AnalyticsDonutChart,
   AgencyLetterheadConfig,
   QuickPopupModal,
 } from '../ui/SharedPrimitives';
@@ -56,12 +60,29 @@ import {
 } from '../documents/DocumentTemplateModal';
 import { Entity360Modal, Entity360Target } from './Entity360Modal';
 import {
+  SyscohadaAccountingSuite,
+  FixedAssetsDepreciationPanel,
+} from '../accounting/SyscohadaAccountingSuite';
+import {
+  TreasuryBankReconciliationPanel,
+  ExpenseClaimsControlPanel,
+  BudgetVarianceControlPanel,
+} from '../accounting/FinanceOpsSuites';
+import { FinancialAnalyticsDashboard } from '../accounting/FinancialAnalyticsDashboard';
+import {
+  InteractiveDonutCircleChart,
+  RadialKpiCircleGrid,
+  RevenueExpenseTrendChart,
+  HorizontalBreakdownBars,
+} from '../analytics/FinancialCharts';
+import {
   ArrowLeft,
   ShieldAlert,
   LockKeyhole,
   Plus,
   Eye,
   FileText,
+  FileSpreadsheet,
   Printer,
   CheckCircle2,
   Send,
@@ -117,13 +138,6 @@ const SPARE_PARTS_STOCK = [
   { sku: 'BRK-ACT-TRV09', name: 'Rear Air-Brake Actuator Assembly', bin: 'DLA-B04', qty: 2, reorderLevel: 4, unitCostXaf: 185000, status: 'LOW_STOCK' },
   { sku: 'FLT-DSL-6122', name: 'Yutong High-Flow Diesel Filter Kit', bin: 'YAO-F02', qty: 22, reorderLevel: 10, unitCostXaf: 28500, status: 'IN_STOCK' },
   { sku: 'LUB-15W40-200', name: 'Heavy Diesel Engine Oil 15W-40 (20L)', bin: 'BAF-L01', qty: 5, reorderLevel: 6, unitCostXaf: 72000, status: 'LOW_STOCK' },
-];
-
-const TREASURY_ACCOUNTS = [
-  { bank: 'Afriland First Bank — Central Collection', currency: 'XAF', balanceXaf: 24800000, pendingSweepXaf: 3150000, status: 'RECONCILED' },
-  { bank: 'Société Générale Cameroun — Payroll & Ops', currency: 'XAF', balanceXaf: 14200000, pendingSweepXaf: 0, status: 'RECONCILED' },
-  { bank: 'MTN Mobile Money Merchant Escrow', currency: 'XAF', balanceXaf: 1850000, pendingSweepXaf: 420000, status: 'PENDING_SETTLEMENT' },
-  { bank: 'Orange Money Merchant Escrow', currency: 'XAF', balanceXaf: 1290000, pendingSweepXaf: 310000, status: 'PENDING_SETTLEMENT' },
 ];
 
 const BUDGET_ALLOCATIONS = [
@@ -361,6 +375,210 @@ const TEMPLATE_CATALOG: {
       notes: 'Generated automatically from auto-saved module entry form.',
     },
   },
+  ...(() => {
+    const stmt = computeSyscohadaStatements(INITIAL_SYSCOHADA_ACCOUNTS, INITIAL_SYSCOHADA_JOURNALS);
+    return [
+      {
+        kind: 'BILAN_SYSCOHADA' as DocumentTemplateKind,
+        title: 'Bilan SYSCOHADA Révisé (Actif & Passif)',
+        workflowHint: 'M32 · Statutory OHADA Balance Sheet',
+        sample: {
+          kind: 'BILAN_SYSCOHADA' as DocumentTemplateKind,
+          docRef: 'BILAN-OHADA-2026-12',
+          recipientTitle: 'Direction Générale, Commissaires aux Comptes & DGI',
+          recipientSubtitle: 'Système Normal SYSCOHADA Révisé · Devise XAF (FCFA)',
+          subjectLine: 'Bilan Patrimonial Certifié (Actif Brut / Amortissements / Net & Passif)',
+          issueDate: '2026-12-03',
+          validUntilOrPeriod: 'Exercice 2026 — Équilibré (0 XAF)',
+          metaFields: [
+            { label: 'Total Actif Net', value: `${stmt.totalActifNet.toLocaleString('fr-FR')} XAF` },
+            { label: 'Total Passif', value: `${stmt.totalPassif.toLocaleString('fr-FR')} XAF` },
+            { label: 'Contrôle Équilibre', value: stmt.bilanBalanced ? 'CERTIFIÉ ÉQUILIBRÉ' : 'ÉCART' },
+          ],
+          structuredTables: [
+            {
+              title: 'BILAN ACTIF — SYSCOHADA RÉVISÉ (XAF)',
+              headers: ['Réf', 'Postes d’Actif', 'Note', 'Brut', 'Amort./Prov.', 'Net'],
+              alignments: ['center', 'left', 'center', 'right', 'right', 'right'] as ('left' | 'right' | 'center')[],
+              rows: stmt.bilanActif.map((l) => ({
+                cells: [l.ref, l.label, l.note, l.brutXaf ?? '', l.amortXaf ?? '', l.netXaf],
+                isSubtotal: l.isSubtotal,
+                isGrandTotal: l.isGrandTotal,
+              })),
+            },
+            {
+              title: 'BILAN PASSIF — SYSCOHADA RÉVISÉ (XAF)',
+              headers: ['Réf', 'Postes de Passif', 'Note', 'Montant Net (XAF)'],
+              alignments: ['center', 'left', 'center', 'right'] as ('left' | 'right' | 'center')[],
+              rows: stmt.bilanPassif.map((l) => ({
+                cells: [l.ref, l.label, l.note, l.netXaf],
+                isSubtotal: l.isSubtotal,
+                isGrandTotal: l.isGrandTotal,
+              })),
+            },
+          ],
+          lineItems: [],
+          notes: 'Document établi conformément à l’Acte Uniforme OHADA relatif au Droit Comptable et à l’Information Financière (AUDCIF). Exportable en PDF, Word (.doc), Excel (.xls) et CSV.',
+        },
+      },
+      {
+        kind: 'COMPTE_RESULTAT_SYSCOHADA' as DocumentTemplateKind,
+        title: 'Compte de Résultat & SIG (SYSCOHADA)',
+        workflowHint: 'M32 · Income Statement & Margins',
+        sample: {
+          kind: 'COMPTE_RESULTAT_SYSCOHADA' as DocumentTemplateKind,
+          docRef: 'CDR-OHADA-2026-12',
+          recipientTitle: 'Direction Générale & Conseil d’Administration',
+          recipientSubtitle: 'Soldes Intermédiaires de Gestion (CA, VA, EBE, RE, RN)',
+          subjectLine: 'Compte de Résultat Certifié SYSCOHADA — Exercice 2026',
+          issueDate: '2026-12-03',
+          validUntilOrPeriod: `Marge EBE ${stmt.kpis.ebitdaMarginPct.toFixed(1)}% · Marge Nette ${stmt.kpis.netMarginPct.toFixed(1)}%`,
+          structuredTables: [
+            {
+              title: 'COMPTE DE RÉSULTAT & SOLDES INTERMÉDIAIRES DE GESTION (XAF)',
+              headers: ['Réf', 'Libellé des Postes & SIG', 'Signe', 'Montant (XAF)'],
+              alignments: ['center', 'left', 'center', 'right'] as ('left' | 'right' | 'center')[],
+              rows: stmt.compteResultat.map((l) => ({
+                cells: [l.ref, l.label, l.sign, l.amountXaf],
+                isSubtotal: l.isSubtotal,
+                isGrandTotal: l.isGrandTotal,
+              })),
+            },
+          ],
+          lineItems: [],
+        },
+      },
+      {
+        kind: 'BALANCE_GENERALE' as DocumentTemplateKind,
+        title: 'Balance Générale des Comptes (6 Colonnes)',
+        workflowHint: 'M32 · 6-Column Statutory Trial Balance',
+        sample: {
+          kind: 'BALANCE_GENERALE' as DocumentTemplateKind,
+          docRef: 'BAL-OHADA-2026-12',
+          recipientTitle: 'Direction Comptable & Audit Légal',
+          recipientSubtitle: 'Classes 1 à 8 — Ouverture, Mouvements & Soldes de Clôture',
+          subjectLine: 'Balance Générale des Comptes à 6 Colonnes (XAF)',
+          issueDate: '2026-12-03',
+          validUntilOrPeriod: 'Équilibre Débit = Crédit Vérifié',
+          structuredTables: [
+            {
+              title: 'BALANCE GÉNÉRALE 6 COLONNES (XAF)',
+              headers: ['Compte', 'Intitulé', 'Ouv. Débit', 'Ouv. Crédit', 'Mvt Débit', 'Mvt Crédit', 'Solde Débit', 'Solde Crédit'],
+              alignments: ['center', 'left', 'right', 'right', 'right', 'right', 'right', 'right'] as ('left' | 'right' | 'center')[],
+              rows: [
+                ...stmt.trialBalance.map((r) => ({
+                  cells: [r.code, r.name, r.openingDebit, r.openingCredit, r.periodDebit, r.periodCredit, r.closingDebit, r.closingCredit],
+                })),
+                {
+                  cells: [
+                    'TOTAUX',
+                    'TOTAL GÉNÉRAL BALANCE',
+                    stmt.tbTotals.openingDebit,
+                    stmt.tbTotals.openingCredit,
+                    stmt.tbTotals.periodDebit,
+                    stmt.tbTotals.periodCredit,
+                    stmt.tbTotals.closingDebit,
+                    stmt.tbTotals.closingCredit,
+                  ],
+                  isGrandTotal: true,
+                },
+              ],
+            },
+          ],
+          lineItems: [],
+        },
+      },
+      {
+        kind: 'FLUX_TRESORERIE' as DocumentTemplateKind,
+        title: 'Tableau des Flux de Trésorerie (TFT OHADA)',
+        workflowHint: 'M32 · Operating, Investing & Financing Cash Flows',
+        sample: {
+          kind: 'FLUX_TRESORERIE' as DocumentTemplateKind,
+          docRef: 'TFT-OHADA-2026-12',
+          recipientTitle: 'Direction Trésorerie & Partenaires Bancaires CEMAC',
+          recipientSubtitle: 'Tableau des Flux de Trésorerie SYSCOHADA Révisé',
+          subjectLine: 'Analyse des Flux de Trésorerie (Exploitation, Investissement, Financement)',
+          issueDate: '2026-12-03',
+          validUntilOrPeriod: 'Exercice 2026',
+          structuredTables: [
+            {
+              title: 'TABLEAU DES FLUX DE TRÉSORERIE (XAF)',
+              headers: ['Réf', 'Nature du Flux', 'Montant (XAF)'],
+              alignments: ['center', 'left', 'right'] as ('left' | 'right' | 'center')[],
+              rows: stmt.cashFlow.map((l) => ({
+                cells: [l.ref, l.label, l.amountXaf],
+                isSubtotal: l.isSubtotal,
+                isGrandTotal: l.isGrandTotal,
+              })),
+            },
+          ],
+          lineItems: [],
+        },
+      },
+      {
+        kind: 'TVA_DECLARATION' as DocumentTemplateKind,
+        title: 'Déclaration Fiscale TVA (19.25%), IS & CNPS',
+        workflowHint: 'M32 · Cameroon DGI Tax & CNPS Compliance',
+        sample: {
+          kind: 'TVA_DECLARATION' as DocumentTemplateKind,
+          docRef: 'TVA-DGI-2026-12',
+          recipientTitle: 'Direction Générale des Impôts (DGI Cameroun) & CNPS',
+          recipientSubtitle: 'TVA 17.5% + CAC 10% (19.25%), Acompte IS & Retenues Sociales',
+          subjectLine: 'État Récapitulatif de Déclaration Fiscale & Sociale Mensuelle',
+          issueDate: '2026-12-03',
+          validUntilOrPeriod: 'Échéance légale : 15 du mois suivant',
+          structuredTables: [
+            {
+              title: 'LIQUIDATION TVA, IMPÔTS & COTISATIONS SOCIALES (XAF)',
+              headers: ['Compte', 'Nature Fiscale / Sociale', 'Montant (XAF)'],
+              alignments: ['center', 'left', 'right'] as ('left' | 'right' | 'center')[],
+              rows: [
+                { cells: ['443200', 'TVA Facturée sur Prestations (19.25%)', stmt.tvaSummary.tvaCollecteeXaf] },
+                { cells: ['445200', 'TVA Récupérable sur Achats & Services', stmt.tvaSummary.tvaDeductibleXaf] },
+                { cells: ['444100', 'TVA Nette à Payer / (Crédit de TVA)', stmt.tvaSummary.tvaNetAPayerXaf], isSubtotal: true },
+                { cells: ['441000', 'Impôt sur les Sociétés (IS & Acomptes)', stmt.tvaSummary.isProvisionXaf] },
+                { cells: ['431000', 'CNPS Sécurité Sociale à Reverser', stmt.tvaSummary.cnpsPayableXaf] },
+                { cells: ['447200', 'IRPP & CAC Retenus sur Salaires', stmt.tvaSummary.irppPayableXaf] },
+              ],
+            },
+          ],
+          lineItems: [],
+        },
+      },
+      {
+        kind: 'AUDIT_TRACEABILITY_REPORT' as DocumentTemplateKind,
+        title: 'Certificat de Piste d’Audit & Chaîne SHA-256',
+        workflowHint: 'M32 · FEC & Cryptographic Audit Lineage',
+        sample: {
+          kind: 'AUDIT_TRACEABILITY_REPORT' as DocumentTemplateKind,
+          docRef: 'AUD-SYSCOHADA-2026-12',
+          recipientTitle: 'Commissaire aux Comptes & Inspection Générale',
+          recipientSubtitle: 'Vérification d’Intégrité du Grand Livre, Maker-Checker & Chaîne SHA-256',
+          subjectLine: 'Rapport de Traçabilité Comptable & Conformité AUDCIF',
+          issueDate: '2026-12-03',
+          validUntilOrPeriod: 'CHAÎNE INTÈGRE (0 ALTÉRATION)',
+          structuredTables: [
+            {
+              title: 'REGISTRE DES PIÈCES COMPTABLES VALIDÉES & EMPREINTES SHA-256',
+              headers: ['Pièce', 'Date', 'Journal', 'Origine', 'Montant (XAF)', 'Empreinte SHA-256'],
+              alignments: ['center', 'center', 'center', 'center', 'right', 'left'] as ('left' | 'right' | 'center')[],
+              rows: INITIAL_SYSCOHADA_JOURNALS.map((j) => ({
+                cells: [
+                  j.journalNo,
+                  j.postingDate,
+                  j.journalCode,
+                  j.sourceModule,
+                  j.lines.reduce((s, l) => s + l.debitXaf, 0),
+                  j.hashDigest.slice(0, 18),
+                ],
+              })),
+            },
+          ],
+          lineItems: [],
+        },
+      },
+    ];
+  })(),
 ];
 
 function friendlyPlaceholder(uiTypeHint: string): string {
@@ -696,22 +914,6 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
     onSyncDraft: onSaveDraft,
   });
 
-  const journalForm = useAutoSaveForm({
-    formKey: 'FORM_M32_JOURNAL',
-    initialValues: {
-      account: '571100',
-      debit: '75000',
-      credit: '75000',
-    },
-    persistedValues: formDrafts.FORM_M32_JOURNAL,
-    moduleId: 'M32',
-    branchId,
-    roleCode,
-    isOffline,
-    backendStatus,
-    onSyncDraft: onSaveDraft,
-  });
-
   const blindCountForm = useAutoSaveForm({
     formKey: 'FORM_M33_BLIND_COUNT',
     initialValues: {
@@ -922,54 +1124,6 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
     void executeCommand(action.permission, action.label);
   };
 
-  const handleSyscohadaSubmit = async (e: React.FormEvent) => {
-    await journalForm.handleSubmit(async (vals) => {
-      const d = Number(vals.debit || 0);
-      const c = Number(vals.credit || 0);
-
-      if (backendStatus === 'JAVA_CONNECTED') {
-        const apiRes = await postSyscohadaJournalApi(
-          `JRN-${Date.now().toString().slice(-5)}`,
-          `SYSCOHADA Posting ${vals.account}`,
-          [
-            { accountCode: vals.account, debitXaf: d, creditXaf: 0, branchCode: branchId },
-            { accountCode: '706100', debitXaf: 0, creditXaf: c, branchCode: branchId },
-          ],
-          isOffline
-        );
-        if (!apiRes.ok) {
-          setActionFeedback({
-            tone: 'danger',
-            text: apiRes.problem?.detail || 'Journal entry could not be posted.',
-          });
-          return;
-        }
-        setActionFeedback({
-          tone: 'success',
-          text: `Posted journal entry (${formatXaf(d, locale)}).`,
-        });
-        return;
-      }
-
-      const acct = SYNTHETIC_SYSCOHADA_ACCOUNTS.find((a) => a.code === vals.account);
-      if (acct?.status !== 'ACTIVE') {
-        setActionFeedback({
-          tone: 'danger',
-          text: `Account ${vals.account} is pending activation by Chief Accountant before posting.`,
-        });
-        return;
-      }
-      if (d <= 0 || d !== c) {
-        setActionFeedback({
-          tone: 'danger',
-          text: `Debit (${formatXaf(d, locale)}) must equal Credit (${formatXaf(c, locale)}).`,
-        });
-        return;
-      }
-      void executeCommand('accounting.m32-p02.post', `Post Journal Entry (${formatXaf(d, locale)})`);
-    }, e);
-  };
-
   const openFilledFormDocument = (docRef: string) => {
     if (!activePage) return;
     const filledFields = activePage.fields.map((fld) => ({
@@ -1045,13 +1199,128 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
       const totalCap = SYNTHETIC_TRIPS.reduce((s, tr) => s + tr.totalSeats, 0);
       const gCo2Pkm = Math.round((totalFuel * 2680) / (totalDist * Math.max(totalPax, 1)));
       const loadPct = Math.round((totalPax / Math.max(totalCap, 1)) * 100);
+      const biStatements = computeSyscohadaStatements(
+        INITIAL_SYSCOHADA_ACCOUNTS,
+        INITIAL_SYSCOHADA_JOURNALS
+      );
+      const monthlyTrendData = HISTORICAL_MONTHLY_FINANCE_2026.map((m) => {
+        const rev = m.passengerRevXaf + m.parcelRevXaf;
+        const exp = m.fuelCostXaf + m.payrollCostXaf + m.maintenanceCostXaf + m.otherOpexXaf + m.depreciationXaf;
+        return {
+          label: m.monthLabel,
+          primaryValue: rev,
+          secondaryValue: exp,
+          lineValue: rev - exp,
+        };
+      });
+
       return (
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="space-y-5">
+          {/* Executive BI Export Ribbon */}
+          <div className="erp-panel p-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-bold text-[#172B3A]">
+                Executive Analytics, Charts &amp; Financial Performance Intelligence
+              </h3>
+              <p className="text-xs text-[#465A69]">
+                Live synthesis of corridor load factors, SYSCOHADA margins, carbon telemetry, and 12-month revenue trends.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenDocument({
+                    kind: 'COMPTE_RESULTAT_SYSCOHADA',
+                    docRef: `BI-EXEC-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}`,
+                    recipientTitle: 'Direction Générale & Comité Exécutif',
+                    recipientSubtitle: `${letterhead.agencyName} · Synthèse Opérationnelle & Financière`,
+                    subjectLine: 'Executive Business Intelligence & Corridor Profitability Report',
+                    issueDate: new Date().toISOString().slice(0, 10),
+                    validUntilOrPeriod: `Load Factor ${loadPct}% · EBE ${biStatements.kpis.ebitdaMarginPct.toFixed(1)}%`,
+                    metaFields: [
+                      { label: 'Chiffre d’Affaires Période', value: formatXaf(biStatements.kpis.chiffreAffairesXaf, locale) },
+                      { label: 'EBE (EBITDA)', value: formatXaf(biStatements.kpis.ebeXaf, locale) },
+                      { label: 'Trésorerie Nette', value: formatXaf(biStatements.kpis.tresorerieNetteXaf, locale) },
+                      { label: 'Intensité Carbone', value: `${gCo2Pkm} gCO2e/pkm` },
+                    ],
+                    structuredTables: [
+                      {
+                        title: 'PERFORMANCE FINANCIÈRE & CORRIDORS (XAF)',
+                        headers: ['Corridor / Indicateur', 'Distance', 'Tarif Standard', 'Tarif VIP', 'Départs/Jour'],
+                        alignments: ['left', 'right', 'right', 'right', 'right'],
+                        rows: SYNTHETIC_CORRIDORS.map((c) => ({
+                          cells: [`${c.origin} → ${c.destination}`, `${c.distanceKm} km`, c.standardFareXaf, c.vipFareXaf, c.dailyDepartures],
+                        })),
+                      },
+                      {
+                        title: 'SOLDES INTERMÉDIAIRES DE GESTION SYSCOHADA (XAF)',
+                        headers: ['Réf', 'Indicateur SIG', 'Signe', 'Montant (XAF)'],
+                        alignments: ['center', 'left', 'center', 'right'],
+                        rows: biStatements.compteResultat.map((l) => ({
+                          cells: [l.ref, l.label, l.sign, l.amountXaf],
+                          isSubtotal: l.isSubtotal,
+                          isGrandTotal: l.isGrandTotal,
+                        })),
+                      },
+                    ],
+                    lineItems: [],
+                    notes: 'Exportable directement en PDF (impression en-tête A4), Word (.doc), Excel (.xls) et CSV.',
+                  })
+                }
+                className="erp-btn-primary min-h-[38px] px-3 text-xs inline-flex items-center gap-1.5"
+              >
+                <Printer className="w-4 h-4" aria-hidden="true" />
+                <span>Executive Report (PDF / Word)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  exportCompleteSyscohadaExcelPack(
+                    letterhead,
+                    biStatements,
+                    INITIAL_SYSCOHADA_ACCOUNTS,
+                    INITIAL_SYSCOHADA_JOURNALS,
+                    auditChain,
+                    'BI Executive Pack 2026'
+                  )
+                }
+                className="erp-btn-secondary min-h-[38px] px-3 text-xs inline-flex items-center gap-1.5"
+              >
+                <FileSpreadsheet className="w-4 h-4 text-[#176448]" aria-hidden="true" />
+                <span>Excel Pack (.xls)</span>
+              </button>
+              <CsvExportButton
+                label="Export CSV"
+                onExport={() =>
+                  exportSafeCsv(
+                    `camtransport-${mod.id.toLowerCase()}.csv`,
+                    ['Trip', 'Origin', 'Destination', 'Seats Sold', 'Distance km', 'Fuel L'],
+                    SYNTHETIC_TRIPS.map((tr) => [
+                      tr.tripCode,
+                      tr.originCity,
+                      tr.destCity,
+                      tr.occupiedSeats.length,
+                      tr.distanceKm,
+                      tr.fuelLitersEst,
+                    ])
+                  )
+                }
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <MetricCard
               label="Fleet Load Factor"
               value={`${loadPct}%`}
               detail={`${totalPax} / ${totalCap} seats sold across active departures`}
+            />
+            <MetricCard
+              label="Period Net Income (RN)"
+              value={formatXaf(biStatements.kpis.resultatNetXaf, locale)}
+              detail={`Net Margin ${biStatements.kpis.netMarginPct.toFixed(1)}% · EBE ${biStatements.kpis.ebitdaMarginPct.toFixed(1)}%`}
+              tone="success"
             />
             <MetricCard
               label="Fuel & Carbon Intensity"
@@ -1060,33 +1329,112 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
               tone="warning"
             />
             <MetricCard
-              label="Recorded Activity Events"
+              label="Audit & Traceability Events"
               value={`${auditChain.length}`}
-              detail="Recent branch and HQ operations"
+              detail="SHA-256 chained HQ & branch actions"
               tone="info"
             />
           </div>
 
+          {/* Recharts Financial Analytics Dashboard (Balance Sheet, P&L, Cash Flow with Date Range Filters) */}
+          <FinancialAnalyticsDashboard
+            statements={biStatements}
+            accounts={INITIAL_SYSCOHADA_ACCOUNTS}
+            journals={INITIAL_SYSCOHADA_JOURNALS}
+            auditChain={auditChain}
+            locale={locale}
+            letterhead={letterhead}
+            onOpenDocument={onOpenDocument}
+          />
+
+          {/* Radial KPI Circles */}
+          <RadialKpiCircleGrid
+            title="Executive Financial & Operational Health Rings (Circles)"
+            items={[
+              {
+                id: 'bi-load',
+                label: 'Seat Load Factor',
+                displayValue: `${loadPct}%`,
+                percentFill: loadPct,
+                targetNote: 'Target ≥ 75%',
+                color: '#17446B',
+              },
+              {
+                id: 'bi-ebe',
+                label: 'Marge EBE (EBITDA)',
+                displayValue: `${biStatements.kpis.ebitdaMarginPct.toFixed(1)}%`,
+                percentFill: Math.min(100, Math.max(0, biStatements.kpis.ebitdaMarginPct)),
+                targetNote: 'OHADA Target ≥ 25%',
+                color: '#176448',
+              },
+              {
+                id: 'bi-net',
+                label: 'Marge Nette',
+                displayValue: `${biStatements.kpis.netMarginPct.toFixed(1)}%`,
+                percentFill: Math.min(100, Math.max(0, biStatements.kpis.netMarginPct * 2)),
+                targetNote: 'Target ≥ 12%',
+                color: '#245E9B',
+              },
+              {
+                id: 'bi-liq',
+                label: 'Liquidité Générale',
+                displayValue: `${biStatements.kpis.currentRatio.toFixed(2)}x`,
+                percentFill: Math.min(100, biStatements.kpis.currentRatio * 35),
+                targetNote: 'Covenant ≥ 1.20x',
+                color: '#7A4600',
+              },
+            ]}
+          />
+
+          {/* 12-Month Revenue vs Expenses & Net Income Trend */}
+          <RevenueExpenseTrendChart
+            title="12-Month Revenue, Operating Expenses & Net Income Trajectory (2026)"
+            subtitle="Click or hover any month to inspect exact XAF performance."
+            primaryLabel="Chiffre d'Affaires"
+            secondaryLabel="Charges Totales"
+            lineLabel="Résultat Net"
+            data={monthlyTrendData}
+            locale={locale}
+          />
+
+          {/* Interactive Donut Circle Charts */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <AnalyticsDonutChart
-              title="Passenger Revenue Distribution by Corridor"
-              totalLabel="18,450,000 XAF"
+            <InteractiveDonutCircleChart
+              title="Passenger & Parcel Revenue by Corridor"
+              subtitle="Hover any segment or legend row for exact share"
+              locale={locale}
+              unit="XAF"
               slices={[
-                { label: 'Yaoundé - Douala VIP', value: 9500000, color: '#17446B' },
-                { label: 'Douala - Bafoussam Express', value: 4800000, color: '#245E9B' },
-                { label: 'Yaoundé - Kribi Coastal', value: 4150000, color: '#176448' },
+                { id: 'cor-yd', label: 'Yaoundé – Douala VIP', value: 14800000, color: '#17446B' },
+                { id: 'cor-db', label: 'Douala – Bafoussam Express', value: 7400000, color: '#245E9B' },
+                { id: 'cor-yk', label: 'Yaoundé – Kribi Coastal', value: 5200000, color: '#176448' },
+                { id: 'cor-colis', label: 'Messagerie & Colis Interurbains', value: 6600000, color: '#7A4600' },
               ]}
             />
-            <AnalyticsDonutChart
-              title="Fleet Seat Utilization"
-              totalLabel={`${loadPct}% Sold`}
+            <InteractiveDonutCircleChart
+              title="Fleet Seat Utilization & Capacity Breakdown"
+              subtitle="Live active departure inventory across terminals"
+              locale={locale}
+              unit="COUNT"
               slices={[
-                { label: 'Occupied Seats', value: totalPax, color: '#176448' },
-                { label: 'Reserved / Held', value: 12, color: '#7A4600' },
-                { label: 'Available Seats', value: totalCap - totalPax, color: '#D6DFE7' },
+                { id: 'seat-occ', label: 'Occupied / Paid Seats', value: totalPax, color: '#176448' },
+                { id: 'seat-hold', label: 'Held / Pending Mobile Money', value: 12, color: '#7A4600' },
+                { id: 'seat-avail', label: 'Available Open Seats', value: Math.max(0, totalCap - totalPax), color: '#94A3B8' },
               ]}
             />
           </div>
+
+          <HorizontalBreakdownBars
+            title="Departmental Budget Consumption vs Allocation"
+            subtitle="YTD actual spend tracked against approved operating envelopes"
+            locale={locale}
+            items={BUDGET_ALLOCATIONS.map((b, idx) => ({
+              label: b.department,
+              valueXaf: b.spentXaf,
+              sublabel: `${Math.round((b.spentXaf / b.allocatedXaf) * 100)}% of ${formatXaf(b.allocatedXaf, locale)}`,
+              color: idx === 1 ? '#7A4600' : '#17446B',
+            }))}
+          />
 
           <div className="overflow-x-auto border border-[#D6DFE7] rounded-[8px] bg-white">
             <table className="w-full text-left text-sm">
@@ -1111,25 +1459,6 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
                 ))}
               </tbody>
             </table>
-          </div>
-          <div className="flex justify-end">
-            <CsvExportButton
-              label="Export Report CSV"
-              onExport={() =>
-                exportSafeCsv(
-                  `camtransport-${mod.id.toLowerCase()}.csv`,
-                  ['Trip', 'Origin', 'Destination', 'Seats Sold', 'Distance km', 'Fuel L'],
-                  SYNTHETIC_TRIPS.map((tr) => [
-                    tr.tripCode,
-                    tr.originCity,
-                    tr.destCity,
-                    tr.occupiedSeats.length,
-                    tr.distanceKm,
-                    tr.fuelLitersEst,
-                  ])
-                )
-              }
-            />
           </div>
         </div>
       );
@@ -2057,98 +2386,21 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
       );
     }
 
-    // 15. General Ledger & Financial Reporting (M32)
+    // 15. General Ledger, SYSCOHADA Statements, Projections & Audit (M32)
     if (mod.id === 'M32') {
       return (
-        <div className="space-y-4">
-          <form onSubmit={handleSyscohadaSubmit} className="erp-panel p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-base font-bold text-[#172B3A]">
-                SYSCOHADA Journal Entry (XAF)
-              </h3>
-              <AutoSaveStatusIndicator
-                status={journalForm.autoSaveStatus}
-                label={journalForm.autoSaveLabel}
-              />
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
-              <div>
-                <label htmlFor="sys-acct" className="block font-semibold mb-1">Account</label>
-                <select
-                  id="sys-acct"
-                  value={journalForm.values.account}
-                  onChange={(e) => journalForm.setField('account', e.target.value)}
-                  className="erp-input w-full"
-                >
-                  {SYNTHETIC_SYSCOHADA_ACCOUNTS.map((a) => (
-                    <option key={a.code} value={a.code}>
-                      {a.code} — {a.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label htmlFor="sys-debit" className="block font-semibold mb-1">Debit (XAF)</label>
-                <input
-                  id="sys-debit"
-                  type="number"
-                  value={journalForm.values.debit}
-                  onChange={(e) => journalForm.setField('debit', e.target.value)}
-                  className="erp-input w-full tabular-nums"
-                />
-              </div>
-              <div>
-                <label htmlFor="sys-credit" className="block font-semibold mb-1">Credit (XAF)</label>
-                <input
-                  id="sys-credit"
-                  type="number"
-                  value={journalForm.values.credit}
-                  onChange={(e) => journalForm.setField('credit', e.target.value)}
-                  className="erp-input w-full tabular-nums"
-                />
-              </div>
-            </div>
-            <div className="flex justify-end">
-              <button
-                type="submit"
-                disabled={journalForm.isSubmitting}
-                className="erp-btn-primary inline-flex items-center gap-2"
-              >
-                <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                <span>Post Balanced Journal Entry</span>
-              </button>
-            </div>
-          </form>
-
-          <div className="overflow-x-auto border border-[#D6DFE7] rounded-[8px] bg-white">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-[#EDF2F6] text-[#465A69]">
-                <tr>
-                  <th className="p-3.5 font-semibold">OHADA Code</th>
-                  <th className="p-3.5 font-semibold">Account Title</th>
-                  <th className="p-3.5 font-semibold">Class</th>
-                  <th className="p-3.5 font-semibold text-right">Debit</th>
-                  <th className="p-3.5 font-semibold text-right">Credit</th>
-                  <th className="p-3.5 font-semibold">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#EDF2F6]">
-                {SYNTHETIC_SYSCOHADA_ACCOUNTS.map((a) => (
-                  <tr key={a.code}>
-                    <td className="p-3.5 tabular-nums font-bold">{a.code}</td>
-                    <td className="p-3.5 font-medium">{a.name}</td>
-                    <td className="p-3.5">{a.accountClass}</td>
-                    <td className="p-3.5 text-right tabular-nums">{formatXaf(a.debitTotalXaf, locale)}</td>
-                    <td className="p-3.5 text-right tabular-nums">{formatXaf(a.creditTotalXaf, locale)}</td>
-                    <td className="p-3.5">
-                      <StatusLabel tone={a.status === 'ACTIVE' ? 'success' : 'warning'} label={a.status === 'ACTIVE' ? 'Active' : 'Pending Approval'} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <SyscohadaAccountingSuite
+          activePageId={activePage?.pageId}
+          roleCode={roleCode}
+          branchId={branchId}
+          locale={locale}
+          isOffline={isOffline}
+          backendStatus={backendStatus}
+          letterhead={letterhead}
+          auditChain={auditChain}
+          onOpenDocument={onOpenDocument}
+          onRecordAudit={onRecordAudit}
+        />
       );
     }
 
@@ -2225,139 +2477,57 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
       );
     }
 
-    // 17. Treasury, Expenses, Budgets & Fixed Assets / Projects (M34, M35, M36, M37)
-    if (['M34', 'M35', 'M36', 'M37'].includes(mod.id)) {
+    // 17a. Fixed Assets & Straight-Line Depreciation Register (M37)
+    if (mod.id === 'M37') {
       return (
-        <div className="space-y-4">
-          <div className="erp-panel p-4 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 className="text-base font-bold text-[#172B3A]">
-                {mod.id === 'M36' || mod.id === 'M37' ? 'Budgets, Capital Projects & Assets' : 'Treasury Accounts & Expense Control'}
-              </h3>
-              <p className="text-xs text-[#465A69]">Launch auto-saving forms or generate printable Project Charters.</p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => setActivePopup('PROJECT_CHARTER')}
-                className="erp-btn-secondary inline-flex items-center gap-2"
-              >
-                <Briefcase className="w-4 h-4" aria-hidden="true" />
-                <span>New Project Charter</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setActivePopup('EXPENSE_CLAIM')}
-                className="erp-btn-primary inline-flex items-center gap-2"
-              >
-                <Receipt className="w-4 h-4" aria-hidden="true" />
-                <span>New Expense / Advance</span>
-              </button>
-            </div>
-          </div>
+        <FixedAssetsDepreciationPanel
+          locale={locale}
+          roleCode={roleCode}
+          onOpenDocument={onOpenDocument}
+          onRecordAudit={onRecordAudit}
+        />
+      );
+    }
 
-          <div className="overflow-x-auto border border-[#D6DFE7] rounded-[8px] bg-white">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-[#EDF2F6] text-[#465A69]">
-                <tr>
-                  <th className="p-3.5 font-semibold">{mod.id === 'M36' ? 'Department Budget' : 'Treasury Account'}</th>
-                  <th className="p-3.5 font-semibold text-right">{mod.id === 'M36' ? 'Allocated (XAF)' : 'Cleared Balance'}</th>
-                  <th className="p-3.5 font-semibold text-right">{mod.id === 'M36' ? 'Actual Spend' : 'Pending Settlement'}</th>
-                  <th className="p-3.5 font-semibold">Status</th>
-                  <th className="p-3.5 font-semibold">Document</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#EDF2F6]">
-                {mod.id === 'M36'
-                  ? BUDGET_ALLOCATIONS.map((b, idx) => (
-                      <tr key={b.department}>
-                        <td className="p-3.5 font-medium">{b.department}</td>
-                        <td className="p-3.5 text-right tabular-nums">{formatXaf(b.allocatedXaf, locale)}</td>
-                        <td className="p-3.5 text-right tabular-nums font-bold">{formatXaf(b.spentXaf, locale)}</td>
-                        <td className="p-3.5">
-                          <StatusLabel tone={b.status === 'ON_TRACK' ? 'success' : 'warning'} label={b.status.replace(/_/g, ' ')} />
-                        </td>
-                        <td className="p-3.5">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onOpenDocument({
-                                kind: 'PROJECT_CHARTER',
-                                docRef: `PRJ-2026-0${idx + 14}`,
-                                recipientTitle: b.department,
-                                recipientSubtitle: 'Annual Capital & Operating Allocation · Directorate Approved',
-                                subjectLine: `Department Capital Budget & Project Charter — ${b.department}`,
-                                issueDate: '2026-12-03',
-                                validUntilOrPeriod: b.status.replace(/_/g, ' '),
-                                metaFields: [
-                                  { label: 'Allocated Budget', value: formatXaf(b.allocatedXaf, locale) },
-                                  { label: 'Actual Spend YTD', value: formatXaf(b.spentXaf, locale) },
-                                  { label: 'Tracking Status', value: b.status.replace(/_/g, ' ') },
-                                ],
-                                lineItems: [
-                                  {
-                                    description: `${b.department} Operational & Capital Program`,
-                                    qty: 1,
-                                    unitPriceXaf: b.allocatedXaf,
-                                    totalXaf: b.allocatedXaf,
-                                  },
-                                ],
-                              })
-                            }
-                            className="erp-btn-secondary min-h-[36px] px-3 py-1 text-xs inline-flex items-center gap-1.5"
-                          >
-                            <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>Charter</span>
-                          </button>
-                        </td>
-                      </tr>
-                    ))
-                  : TREASURY_ACCOUNTS.map((tr, idx) => (
-                      <tr key={tr.bank}>
-                        <td className="p-3.5 font-medium">{tr.bank}</td>
-                        <td className="p-3.5 text-right tabular-nums font-bold">{formatXaf(tr.balanceXaf, locale)}</td>
-                        <td className="p-3.5 text-right tabular-nums">{formatXaf(tr.pendingSweepXaf, locale)}</td>
-                        <td className="p-3.5">
-                          <StatusLabel tone={tr.status === 'RECONCILED' ? 'success' : 'warning'} label={tr.status.replace(/_/g, ' ')} />
-                        </td>
-                        <td className="p-3.5">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onOpenDocument({
-                                kind: mod.id === 'M37' ? 'PROJECT_CHARTER' : 'FILLED_FORM',
-                                docRef: `TRS-2026-0${idx + 41}`,
-                                recipientTitle: tr.bank,
-                                recipientSubtitle: `Account Status: ${tr.status.replace(/_/g, ' ')}`,
-                                subjectLine: `Treasury & Expense Statement — ${tr.bank}`,
-                                issueDate: '2026-12-03',
-                                validUntilOrPeriod: tr.status.replace(/_/g, ' '),
-                                metaFields: [
-                                  { label: 'Cleared Balance', value: formatXaf(tr.balanceXaf, locale) },
-                                  { label: 'Pending Settlement', value: formatXaf(tr.pendingSweepXaf, locale) },
-                                ],
-                                lineItems: [
-                                  {
-                                    description: `Bank Reconciliation & Sweep Voucher (${tr.bank})`,
-                                    qty: 1,
-                                    unitPriceXaf: tr.balanceXaf,
-                                    totalXaf: tr.balanceXaf,
-                                  },
-                                ],
-                              })
-                            }
-                            className="erp-btn-secondary min-h-[36px] px-3 py-1 text-xs inline-flex items-center gap-1.5"
-                          >
-                            <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>Statement</span>
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+    // 17b. Treasury & Bank Reconciliation (M34)
+    if (mod.id === 'M34') {
+      return (
+        <TreasuryBankReconciliationPanel
+          locale={locale}
+          roleCode={roleCode}
+          branchId={branchId}
+          letterhead={letterhead}
+          onOpenDocument={onOpenDocument}
+          onRecordAudit={onRecordAudit}
+        />
+      );
+    }
+
+    // 17c. Expense Claims, Per Diem & Cash Advances (M35)
+    if (mod.id === 'M35') {
+      return (
+        <ExpenseClaimsControlPanel
+          locale={locale}
+          roleCode={roleCode}
+          branchId={branchId}
+          letterhead={letterhead}
+          onOpenDocument={onOpenDocument}
+          onRecordAudit={onRecordAudit}
+        />
+      );
+    }
+
+    // 17d. Budgets, Variance Control & Reallocations (M36)
+    if (mod.id === 'M36') {
+      return (
+        <BudgetVarianceControlPanel
+          locale={locale}
+          roleCode={roleCode}
+          branchId={branchId}
+          letterhead={letterhead}
+          onOpenDocument={onOpenDocument}
+          onRecordAudit={onRecordAudit}
+        />
       );
     }
 

@@ -182,4 +182,145 @@ public class AccountingPostingService {
         audit.recordDecision(actor, "accounting.m32-p02.post", journalId.toString(), "ALLOW", "BALANCED_POSTING_" + totalDebit + "_XAF", corrId, description);
         return journalId;
     }
+
+    @Transactional
+    public Map<String, Object> createGlAccount(ActorContext actor, String code, String name, String accountType, boolean controlAccount) {
+        UUID corrId = UUID.randomUUID();
+        var decision = policy.decide(actor, "accounting.m32-p01.create", actor.scopeId(), null, false, corrId);
+        if (!decision.allowed()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, decision.safeReason());
+        }
+        if (code == null || !code.matches("^[1-8]\\d{5}$")) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "SYSCOHADA code must be 6 digits starting with class 1-8.");
+        }
+        UUID id = UUID.randomUUID();
+        jdbc.sql("""
+            INSERT INTO accounting.gl_account (id, code, name, account_type, control_account, status)
+            VALUES (:id, :code, :name, :acctType, :ctrl, 'DRAFT_PENDING_APPROVAL')
+            """)
+            .param("id", id)
+            .param("code", code)
+            .param("name", name)
+            .param("acctType", accountType == null ? "EXPENSE" : accountType)
+            .param("ctrl", controlAccount)
+            .update();
+        audit.recordDecision(actor, "accounting.m32-p01.create", code, "ALLOW", "GL_ACCOUNT_CREATED_DRAFT", corrId, name);
+        return Map.of("id", id, "code", code, "name", name, "status", "DRAFT_PENDING_APPROVAL");
+    }
+
+    @Transactional
+    public Map<String, Object> reversePostedJournal(ActorContext actor, UUID originalJournalId, String reason) {
+        UUID corrId = UUID.randomUUID();
+        var decision = policy.decide(actor, "accounting.m32-p02.post", actor.scopeId(), null, false, corrId);
+        if (!decision.allowed()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, decision.safeReason());
+        }
+        var originalLines = jdbc.sql("""
+            SELECT ga.code AS account_code, jl.debit_minor, jl.credit_minor, b.code AS branch_code
+            FROM accounting.journal_line jl
+            JOIN accounting.gl_account ga ON ga.id = jl.account_id
+            LEFT JOIN branches.branch b ON b.id = jl.branch_id
+            WHERE jl.journal_id = :jid
+            """)
+            .param("jid", originalJournalId)
+            .query((rs, rn) -> new JournalLine(
+                rs.getString("account_code"),
+                rs.getLong("credit_minor"), // Contre-passation swaps debit and credit
+                rs.getLong("debit_minor"),
+                rs.getString("branch_code")
+            ))
+            .list();
+
+        if (originalLines.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Original journal not found for Contre-Passation.");
+        }
+        String revRef = "REV-" + originalJournalId.toString().substring(0, 8).toUpperCase();
+        UUID reversalId = postBalancedJournal(actor, revRef, "Contre-passation SYSCOHADA: " + (reason == null ? "" : reason), originalLines);
+        audit.recordDecision(actor, "accounting.m32-p02.reverse", originalJournalId.toString(), "ALLOW", "CONTRE_PASSATION_" + reversalId, corrId, reason == null ? "" : reason);
+        return Map.of("originalJournalId", originalJournalId, "reversalJournalId", reversalId, "journalNo", revRef, "status", "POSTED");
+    }
+
+    public Map<String, Object> computeTrialBalanceAndStatements() {
+        var rows = jdbc.sql("""
+            SELECT ga.code, ga.name, ga.account_type,
+                   COALESCE(SUM(jl.debit_minor), 0) AS period_debit,
+                   COALESCE(SUM(jl.credit_minor), 0) AS period_credit
+            FROM accounting.gl_account ga
+            LEFT JOIN accounting.journal_line jl ON jl.account_id = ga.id
+            LEFT JOIN accounting.journal_entry je ON je.id = jl.journal_id AND je.status = 'POSTED'
+            GROUP BY ga.code, ga.name, ga.account_type
+            ORDER BY ga.code ASC
+            """).query().listOfRows();
+
+        long totalDebit = 0;
+        long totalCredit = 0;
+        long revenue = 0;
+        long expenses = 0;
+        for (var r : rows) {
+            long d = ((Number) r.get("period_debit")).longValue();
+            long c = ((Number) r.get("period_credit")).longValue();
+            totalDebit += d;
+            totalCredit += c;
+            String code = String.valueOf(r.get("code"));
+            if (code.startsWith("7")) revenue += (c - d);
+            if (code.startsWith("6") || code.startsWith("89")) expenses += (d - c);
+        }
+        return Map.of(
+            "standard", "SYSCOHADA_REVISE",
+            "currency", "XAF",
+            "accountCount", rows.size(),
+            "totalDebitXaf", totalDebit,
+            "totalCreditXaf", totalCredit,
+            "balanced", totalDebit == totalCredit,
+            "chiffreAffairesXaf", revenue,
+            "totalChargesXaf", expenses,
+            "resultatNetXaf", revenue - expenses,
+            "trialBalance", rows
+        );
+    }
+
+    public String generateFecAuditExtract() {
+        var lines = jdbc.sql("""
+            SELECT je.journal_no, je.posting_date, ga.code, ga.name, jl.debit_minor, jl.credit_minor
+            FROM accounting.journal_entry je
+            JOIN accounting.journal_line jl ON jl.journal_id = je.id
+            JOIN accounting.gl_account ga ON ga.id = jl.account_id
+            WHERE je.status = 'POSTED'
+            ORDER BY je.posting_date ASC, je.journal_no ASC
+            """).query().listOfRows();
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("JournalCode\tJournalLib\tEcritureNum\tEcritureDate\tCompteNum\tCompteLib\tCompAuxNum\tCompAuxLib\tPieceRef\tPieceDate\tEcritureLib\tDebit\tCredit\tEcritureLet\tDateLet\tValidDate\tMontantdevise\tIdevise\n");
+        for (var row : lines) {
+            String jno = String.valueOf(row.get("journal_no"));
+            String dt = String.valueOf(row.get("posting_date")).replace("-", "");
+            String code = String.valueOf(row.get("code"));
+            String name = String.valueOf(row.get("name"));
+            long d = ((Number) row.get("debit_minor")).longValue();
+            long c = ((Number) row.get("credit_minor")).longValue();
+            sb.append(String.format("OD\tJournal General\t%s\t%s\t%s\t%s\t\t\t%s\t%s\t%s\t%d\t%d\t\t\t%s\t%d\tXAF\n",
+                jno, dt, code, name, jno, dt, name, d, c, dt, Math.max(d, c)));
+        }
+        return sb.toString();
+    }
+
+    @Transactional
+    public Map<String, Object> closeFiscalPeriod(ActorContext actor, UUID periodId, String targetStatus) {
+        UUID corrId = UUID.randomUUID();
+        var decision = policy.decide(actor, "accounting.m32-p04.close", actor.scopeId(), null, false, corrId);
+        if (!decision.allowed()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, decision.safeReason());
+        }
+        String normalized = "HARD_CLOSED".equalsIgnoreCase(targetStatus) ? "HARD_CLOSED" : "SOFT_CLOSED";
+        int updated = jdbc.sql("UPDATE accounting.fiscal_period SET status = :st, updated_at = now() WHERE id = :pid")
+            .param("st", normalized)
+            .param("pid", periodId)
+            .update();
+        if (updated == 0) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Fiscal period not found: " + periodId);
+        }
+        audit.recordDecision(actor, "accounting.m32-p04.close", periodId.toString(), "ALLOW", "PERIOD_" + normalized, corrId, normalized);
+        return Map.of("periodId", periodId, "status", normalized);
+    }
 }
+

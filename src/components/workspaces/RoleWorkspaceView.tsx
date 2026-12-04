@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   WorkflowTaskItem,
   AuditChainEntry,
@@ -7,8 +7,14 @@ import {
   SYNTHETIC_TRIPS,
   SYNTHETIC_PARCELS,
   SYNTHETIC_EMPLOYEES,
-  SYNTHETIC_SYSCOHADA_ACCOUNTS,
 } from '../../data/domainSeedData';
+import {
+  INITIAL_SYSCOHADA_ACCOUNTS,
+  INITIAL_SYSCOHADA_JOURNALS,
+  HISTORICAL_MONTHLY_FINANCE_2026,
+  computeSyscohadaStatements,
+} from '../../data/syscohadaData';
+import { exportCompleteSyscohadaExcelPack } from '../../utils/documentExporters';
 import {
   getRoleWorkspace,
   canSeeRestrictedSalary,
@@ -22,7 +28,13 @@ import {
   FeedbackBanner,
   ConfirmActionDialog,
   EmptyState,
+  AgencyLetterheadConfig,
 } from '../ui/SharedPrimitives';
+import {
+  InteractiveDonutCircleChart,
+  RadialKpiCircleGrid,
+  RevenueExpenseTrendChart,
+} from '../analytics/FinancialCharts';
 import { DocumentTemplatePayload } from '../documents/DocumentTemplateModal';
 import { Entity360Modal } from '../modules/Entity360Modal';
 import {
@@ -33,6 +45,12 @@ import {
   ExternalLink,
   UserCheck,
   Eye,
+  BookOpen,
+  FileSpreadsheet,
+  Printer,
+  BarChart3,
+  Landmark,
+  PieChart,
 } from 'lucide-react';
 
 interface RoleWorkspaceViewProps {
@@ -42,6 +60,8 @@ interface RoleWorkspaceViewProps {
   locale: LocaleCode;
   isOffline: boolean;
   tasks: WorkflowTaskItem[];
+  auditChain?: AuditChainEntry[];
+  letterhead?: AgencyLetterheadConfig;
   onClaimTask: (taskId: string) => void;
   onDecideTask: (taskId: string, decision: 'APPROVED' | 'REJECTED', reason: string) => void;
   onNavigateModulePage: (moduleId: string, pageId?: string) => void;
@@ -57,6 +77,8 @@ export const RoleWorkspaceView: React.FC<RoleWorkspaceViewProps> = ({
   locale,
   isOffline,
   tasks,
+  auditChain = [],
+  letterhead,
   onClaimTask,
   onDecideTask,
   onNavigateModulePage,
@@ -93,7 +115,28 @@ export const RoleWorkspaceView: React.FC<RoleWorkspaceViewProps> = ({
   const gCo2PerPkm = totalDistKm > 0 && soldSeats > 0 ? Math.round((totalFuelL * 2680) / (totalDistKm * soldSeats)) : 0;
 
   const totalPayrollAggregate = SYNTHETIC_EMPLOYEES.reduce((s, e) => s + e.baseSalaryXaf, 0);
-  const totalSyscohadaDebit = SYNTHETIC_SYSCOHADA_ACCOUNTS.reduce((s, a) => s + a.debitTotalXaf, 0);
+  const syscohadaStmt = useMemo(
+    () => computeSyscohadaStatements(INITIAL_SYSCOHADA_ACCOUNTS, INITIAL_SYSCOHADA_JOURNALS),
+    []
+  );
+  const totalSyscohadaDebit = syscohadaStmt.kpis.chiffreAffairesXaf;
+  const showFinanceDeck = [
+    'HQ_EXEC',
+    'FINANCE_MANAGER',
+    'ACCOUNTANT',
+    'AUDITOR',
+    'BRANCH_MANAGER',
+    'COMPLIANCE_OFFICER',
+  ].includes(roleCode);
+  const monthlyTrendData = useMemo(
+    () =>
+      HISTORICAL_MONTHLY_FINANCE_2026.map((m) => {
+        const rev = m.passengerRevXaf + m.parcelRevXaf;
+        const exp = m.fuelCostXaf + m.payrollCostXaf + m.maintenanceCostXaf + m.otherOpexXaf + m.depreciationXaf;
+        return { label: m.monthLabel, primaryValue: rev, secondaryValue: exp, lineValue: rev - exp };
+      }),
+    []
+  );
 
   const computeKpiValue = (
     kpiLabel: string,
@@ -219,6 +262,195 @@ export const RoleWorkspaceView: React.FC<RoleWorkspaceViewProps> = ({
           })}
         </div>
       </section>
+
+      {showFinanceDeck && (
+        <section aria-labelledby="finance-bi-deck-heading" className="space-y-5">
+          <div className="erp-panel p-5 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 id="finance-bi-deck-heading" className="text-base font-bold text-[#172B3A]">
+                SYSCOHADA Révisé Accounting, Statements &amp; Executive Analytics Hub
+              </h2>
+              <p className="text-xs text-[#465A69] mt-0.5">
+                Bilan Équilibré (0 XAF) · Compte de Résultat &amp; SIG · TFT · Notes Annexes · Rapprochement Bancaire · Export PDF / Word / Excel / FEC
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => onNavigateModulePage('M32', 'M32-P02')}
+                className="erp-btn-primary min-h-[40px] px-3.5 text-xs inline-flex items-center gap-1.5"
+              >
+                <BookOpen className="w-4 h-4" aria-hidden="true" />
+                <span>General Ledger (M32)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigateModulePage('M32')}
+                className="erp-btn-secondary min-h-[40px] px-3 text-xs inline-flex items-center gap-1.5"
+              >
+                <BarChart3 className="w-4 h-4 text-[#17446B]" aria-hidden="true" />
+                <span>Financial Analytics (Recharts)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigateModulePage('M32', 'M32-P05')}
+                className="erp-btn-secondary min-h-[40px] px-3 text-xs inline-flex items-center gap-1.5"
+              >
+                <BookOpen className="w-4 h-4 text-[#17446B]" aria-hidden="true" />
+                <span>États SYSCOHADA</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigateModulePage('M34')}
+                className="erp-btn-secondary min-h-[40px] px-3 text-xs inline-flex items-center gap-1.5"
+              >
+                <Landmark className="w-4 h-4 text-[#17446B]" aria-hidden="true" />
+                <span>Bank Recon (M34)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigateModulePage('M36')}
+                className="erp-btn-secondary min-h-[40px] px-3 text-xs inline-flex items-center gap-1.5"
+              >
+                <PieChart className="w-4 h-4 text-[#17446B]" aria-hidden="true" />
+                <span>Budgets (M36)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigateModulePage('M44')}
+                className="erp-btn-secondary min-h-[40px] px-3 text-xs inline-flex items-center gap-1.5"
+              >
+                <BarChart3 className="w-4 h-4 text-[#17446B]" aria-hidden="true" />
+                <span>BI &amp; Charts (M44)</span>
+              </button>
+              {letterhead && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    exportCompleteSyscohadaExcelPack(
+                      letterhead,
+                      syscohadaStmt,
+                      INITIAL_SYSCOHADA_ACCOUNTS,
+                      INITIAL_SYSCOHADA_JOURNALS,
+                      auditChain,
+                      'Liasse SYSCOHADA 2026'
+                    )
+                  }
+                  className="erp-btn-secondary min-h-[40px] px-3 text-xs inline-flex items-center gap-1.5"
+                >
+                  <FileSpreadsheet className="w-4 h-4 text-[#176448]" aria-hidden="true" />
+                  <span>Liasse Excel (.xls)</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenDocument({
+                    kind: 'BILAN_SYSCOHADA',
+                    docRef: 'BILAN-OHADA-2026-12',
+                    recipientTitle: 'Direction Générale, Commissaires aux Comptes & DGI',
+                    recipientSubtitle: 'Système Normal SYSCOHADA Révisé · Devise XAF',
+                    subjectLine: 'Bilan Patrimonial Certifié (Actif & Passif) — Exercice 2026',
+                    issueDate: new Date().toISOString().slice(0, 10),
+                    validUntilOrPeriod: 'ÉQUILIBRÉ (0 XAF)',
+                    structuredTables: [
+                      {
+                        title: 'BILAN ACTIF SYSCOHADA (XAF)',
+                        headers: ['Réf', 'Postes d’Actif', 'Note', 'Brut', 'Amort.', 'Net'],
+                        alignments: ['center', 'left', 'center', 'right', 'right', 'right'],
+                        rows: syscohadaStmt.bilanActif.map((l) => ({
+                          cells: [l.ref, l.label, l.note, l.brutXaf ?? '', l.amortXaf ?? '', l.netXaf],
+                          isSubtotal: l.isSubtotal,
+                          isGrandTotal: l.isGrandTotal,
+                        })),
+                      },
+                      {
+                        title: 'BILAN PASSIF SYSCOHADA (XAF)',
+                        headers: ['Réf', 'Postes de Passif', 'Note', 'Net (XAF)'],
+                        alignments: ['center', 'left', 'center', 'right'],
+                        rows: syscohadaStmt.bilanPassif.map((l) => ({
+                          cells: [l.ref, l.label, l.note, l.netXaf],
+                          isSubtotal: l.isSubtotal,
+                          isGrandTotal: l.isGrandTotal,
+                        })),
+                      },
+                    ],
+                    lineItems: [],
+                  })
+                }
+                className="erp-btn-secondary min-h-[40px] px-3 text-xs inline-flex items-center gap-1.5"
+              >
+                <Printer className="w-4 h-4 text-[#17446B]" aria-hidden="true" />
+                <span>Bilan PDF / Word</span>
+              </button>
+            </div>
+          </div>
+
+          <RadialKpiCircleGrid
+            title="Live Financial & Operational Health Circles (SYSCOHADA 2026)"
+            items={[
+              {
+                id: 'home-ebe',
+                label: 'Marge EBE (EBITDA)',
+                displayValue: `${syscohadaStmt.kpis.ebitdaMarginPct.toFixed(1)}%`,
+                percentFill: Math.min(100, Math.max(0, syscohadaStmt.kpis.ebitdaMarginPct * 2)),
+                targetNote: formatXaf(syscohadaStmt.kpis.ebeXaf, locale),
+                color: '#176448',
+              },
+              {
+                id: 'home-net',
+                label: 'Marge Nette (131)',
+                displayValue: `${syscohadaStmt.kpis.netMarginPct.toFixed(1)}%`,
+                percentFill: Math.min(100, Math.max(0, syscohadaStmt.kpis.netMarginPct * 3)),
+                targetNote: formatXaf(syscohadaStmt.kpis.resultatNetXaf, locale),
+                color: '#17446B',
+              },
+              {
+                id: 'home-liq',
+                label: 'Liquidité Générale',
+                displayValue: `${syscohadaStmt.kpis.currentRatio.toFixed(2)}x`,
+                percentFill: Math.min(100, syscohadaStmt.kpis.currentRatio * 35),
+                targetNote: 'Norme OHADA ≥ 1.2x',
+                color: '#245E9B',
+              },
+              {
+                id: 'home-load',
+                label: 'Fleet Load Factor',
+                displayValue: `${Math.round((soldSeats / Math.max(1, totalSeats)) * 100)}%`,
+                percentFill: Math.round((soldSeats / Math.max(1, totalSeats)) * 100),
+                targetNote: `${soldSeats} / ${totalSeats} seats`,
+                color: '#7A4600',
+              },
+            ]}
+          />
+
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+            <div className="xl:col-span-7">
+              <RevenueExpenseTrendChart
+                title="12-Month Revenue, Operating Expenses & Net Income (2026)"
+                subtitle="Interactive monthly trajectory across all interurban corridors"
+                primaryLabel="Chiffre d'Affaires"
+                secondaryLabel="Charges Totales"
+                lineLabel="Résultat Net"
+                data={monthlyTrendData}
+                locale={locale}
+              />
+            </div>
+            <div className="xl:col-span-5">
+              <InteractiveDonutCircleChart
+                title="Chiffre d'Affaires par Ligne d'Activité (Cl. 7)"
+                subtitle="Billetterie, Messagerie Colis & Charters Corporate"
+                locale={locale}
+                slices={[
+                  { id: 'h-pax', label: 'Billetterie Passagers (706100)', value: syscohadaStmt.trialBalance.find((r) => r.code === '706100')?.closingCredit || 0, color: '#17446B' },
+                  { id: 'h-parcel', label: 'Colis & Messagerie (707100)', value: syscohadaStmt.trialBalance.find((r) => r.code === '707100')?.closingCredit || 0, color: '#176448' },
+                  { id: 'h-chart', label: 'Corporate & Charters (707800)', value: syscohadaStmt.trialBalance.find((r) => r.code === '707800')?.closingCredit || 0, color: '#245E9B' },
+                ]}
+              />
+            </div>
+          </div>
+        </section>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <section aria-labelledby="queue-heading" className="lg:col-span-7 erp-panel p-5 space-y-4">
