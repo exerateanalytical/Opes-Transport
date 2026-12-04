@@ -38,8 +38,8 @@ import {
   RevenueExpenseTrendChart,
   HorizontalBreakdownBars,
 } from '../analytics/FinancialCharts';
-import { GeneralLedgerModule } from './GeneralLedgerModule';
-import { FinancialAnalyticsDashboard } from './FinancialAnalyticsDashboard';
+import { GeneralLedger } from './GeneralLedger';
+import { FinancialDashboard } from './FinancialDashboard';
 import {
   AuditTrailModule,
   useAccountingAutoAuditCapture,
@@ -1245,7 +1245,7 @@ export const SyscohadaAccountingSuite: React.FC<SyscohadaAccountingSuiteProps> =
       {/* 1. RECHARTS FINANCIAL ANALYTICS DASHBOARD, CHARTS & CIRCLES */}
       {activeTab === 'ANALYTICS' && (
         <div className="space-y-5">
-          <FinancialAnalyticsDashboard
+          <FinancialDashboard
             statements={statements}
             accounts={accounts}
             journals={journals}
@@ -1253,6 +1253,7 @@ export const SyscohadaAccountingSuite: React.FC<SyscohadaAccountingSuiteProps> =
             locale={locale}
             letterhead={letterhead}
             onOpenDocument={onOpenDocument}
+            onDocumentGenerated={handleRecordGeneratedDoc}
           />
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
             <MetricCard
@@ -1998,7 +1999,7 @@ export const SyscohadaAccountingSuite: React.FC<SyscohadaAccountingSuiteProps> =
 
       {/* 3. GENERAL LEDGER (GRAND LIVRE), JOURNAL ENTRIES & PERIOD CLOSING */}
       {activeTab === 'JOURNALS' && (
-        <GeneralLedgerModule
+        <GeneralLedger
           accounts={accounts}
           journals={journals}
           periods={periods}
@@ -2039,6 +2040,7 @@ export const SyscohadaAccountingSuite: React.FC<SyscohadaAccountingSuiteProps> =
           }}
           onOpenDocument={onOpenDocument}
           onRecordAudit={onRecordAudit}
+          onDocumentGenerated={handleRecordGeneratedDoc}
         />
       )}
 

@@ -68,7 +68,7 @@ import {
   ExpenseClaimsControlPanel,
   BudgetVarianceControlPanel,
 } from '../accounting/FinanceOpsSuites';
-import { FinancialAnalyticsDashboard } from '../accounting/FinancialAnalyticsDashboard';
+import { FinancialDashboard } from '../accounting/FinancialDashboard';
 import {
   InteractiveDonutCircleChart,
   RadialKpiCircleGrid,
@@ -1336,8 +1336,8 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
             />
           </div>
 
-          {/* Recharts Financial Analytics Dashboard (Balance Sheet, P&L, Cash Flow with Date Range Filters) */}
-          <FinancialAnalyticsDashboard
+          {/* Recharts Financial Analytics Dashboard (Balance Sheet & Cash Flow — Monthly/Quarterly/Annual) */}
+          <FinancialDashboard
             statements={biStatements}
             accounts={INITIAL_SYSCOHADA_ACCOUNTS}
             journals={INITIAL_SYSCOHADA_JOURNALS}
