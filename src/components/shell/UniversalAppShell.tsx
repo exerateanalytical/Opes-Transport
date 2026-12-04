@@ -33,6 +33,7 @@ import {
   AgencyLetterheadConfig,
 } from '../ui/SharedPrimitives';
 import { RoleWorkspaceView } from '../workspaces/RoleWorkspaceView';
+import { DashboardSummary } from '../analytics/DashboardSummary';
 import { ModulePageRenderer } from '../modules/ModulePageRenderer';
 import {
   AgencyPosSurface,
@@ -1512,24 +1513,34 @@ export const UniversalAppShell: React.FC = () => {
               )}
 
               {route.kind === 'ROLE_HOME' && (
-                <RoleWorkspaceView
-                  roleCode={roleCode}
-                  branchId={branchId}
-                  actorId={currentActorId}
-                  locale={locale}
-                  isOffline={isOffline}
-                  tasks={tasks}
-                  auditChain={auditChain}
-                  letterhead={letterheadConfig}
-                  onClaimTask={handleClaimTask}
-                  onDecideTask={handleDecideTask}
-                  onNavigateModulePage={(moduleId, pageId) =>
-                    setRoute({ kind: 'MODULE', moduleId, pageId })
-                  }
-                  onOpenPublicPortal={() => setRoute({ kind: 'SURFACE', surface: 'PUBLIC-WEB' })}
-                  onOpenDocument={setActiveDocument}
-                  onRecordAudit={recordAudit}
-                />
+                <>
+                  <DashboardSummary
+                    branchId={branchId}
+                    roleCode={roleCode}
+                    locale={locale}
+                    onNavigateModule={(moduleId, pageId) =>
+                      setRoute({ kind: 'MODULE', moduleId, pageId })
+                    }
+                  />
+                  <RoleWorkspaceView
+                    roleCode={roleCode}
+                    branchId={branchId}
+                    actorId={currentActorId}
+                    locale={locale}
+                    isOffline={isOffline}
+                    tasks={tasks}
+                    auditChain={auditChain}
+                    letterhead={letterheadConfig}
+                    onClaimTask={handleClaimTask}
+                    onDecideTask={handleDecideTask}
+                    onNavigateModulePage={(moduleId, pageId) =>
+                      setRoute({ kind: 'MODULE', moduleId, pageId })
+                    }
+                    onOpenPublicPortal={() => setRoute({ kind: 'SURFACE', surface: 'PUBLIC-WEB' })}
+                    onOpenDocument={setActiveDocument}
+                    onRecordAudit={recordAudit}
+                  />
+                </>
               )}
 
               {route.kind === 'MODULE' && (
