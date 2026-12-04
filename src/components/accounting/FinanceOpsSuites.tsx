@@ -8,7 +8,7 @@ import {
   StatusLabel,
 } from '../ui/SharedPrimitives';
 import { DocumentTemplatePayload } from '../documents/DocumentTemplateModal';
-import { ErpUnifiedStore } from '../../store/ErpUnifiedStore';
+import { ErpUnifiedStore, useErpStore } from '../../store/ErpUnifiedStore';
 import {
   InteractiveDonutCircleChart,
   RadialKpiCircleGrid,
@@ -376,7 +376,8 @@ export const ExpenseClaimsControlPanel: React.FC<FinanceOpsCommonProps> = ({
   onOpenDocument,
   onRecordAudit,
 }) => {
-  const [claims, setClaims] = useState<ExpenseClaimItem[]>(INITIAL_EXPENSES);
+  const unified = useErpStore();
+  const claims = unified.expenseClaims;
   const [formOpen, setFormOpen] = useState(false);
   const [empName, setEmpName] = useState('M. Alain Nkodo');
   const [category, setCategory] = useState('Per Diem & Péages Route');
@@ -391,9 +392,7 @@ export const ExpenseClaimsControlPanel: React.FC<FinanceOpsCommonProps> = ({
     e.preventDefault();
     const amt = Math.max(0, Number(amount || 0));
     if (amt <= 0) return;
-    const next: ExpenseClaimItem = {
-      id: `EXP-${Date.now()}`,
-      ref: `NDF-2026-${String(416 + claims.length)}`,
+    const next = ErpUnifiedStore.addExpenseClaim({
       employeeName: empName.trim() || 'Collaborateur',
       branchId,
       category,
@@ -401,9 +400,7 @@ export const ExpenseClaimsControlPanel: React.FC<FinanceOpsCommonProps> = ({
       date: new Date().toISOString().slice(0, 10),
       amountXaf: amt,
       receiptAttached: true,
-      status: 'PENDING_APPROVAL',
-    };
-    setClaims((prev) => [next, ...prev]);
+    });
     setFormOpen(false);
     setFeedback(`Note de frais ${next.ref} soumise pour validation Maker-Checker (Imputation SYSCOHADA ${ohadaAcct}).`);
     onRecordAudit({
@@ -418,52 +415,11 @@ export const ExpenseClaimsControlPanel: React.FC<FinanceOpsCommonProps> = ({
 
   const decideClaim = (id: string, status: 'APPROVED' | 'REJECTED') => {
     if (roleCode === 'AUDITOR') return;
-    setClaims((prev) => prev.map((c) => (c.id === id ? { ...c, status } : c)));
-    const target = claims.find((c) => c.id === id);
-    let postedJNo = '';
-    if (status === 'APPROVED' && target) {
-      const today = new Date().toISOString().slice(0, 10);
-      postedJNo = `CA-NDF-${Date.now().toString().slice(-4)}`;
-      ErpUnifiedStore.postJournal({
-        id: `JRN-NDF-${Date.now()}`,
-        journalNo: postedJNo,
-        journalCode: 'CA',
-        postingDate: today,
-        periodCode: today.slice(0, 7),
-        branchId: target.branchId || branchId,
-        sourceModule: 'M35-EXPENSES',
-        sourceDocRef: target.ref,
-        description: `Note de frais ${target.ref} — ${target.employeeName} (${target.category})`,
-        status: 'POSTED',
-        makerName: roleCode,
-        approverName: 'M35-CHECKER-APPROVED',
-        hashDigest: `NDF${Date.now().toString(16)}`,
-        lines: [
-          {
-            id: `NL-${Date.now()}-1`,
-            accountCode: target.ohadaAccount,
-            label: `${target.category} (${target.employeeName})`,
-            debitXaf: target.amountXaf,
-            creditXaf: 0,
-            costCenter: target.ohadaAccount === '624100' ? 'CC-WORKSHOP' : 'CC-TERMINALS',
-            branchId: target.branchId || branchId,
-          },
-          {
-            id: `NL-${Date.now()}-2`,
-            accountCode: '571100',
-            label: `Décaissement caisse note de frais ${target.ref}`,
-            debitXaf: 0,
-            creditXaf: target.amountXaf,
-            costCenter: 'CC-TREASURY',
-            branchId: target.branchId || branchId,
-          },
-        ],
-      });
-    }
+    const res = ErpUnifiedStore.decideExpenseClaim(id, status, roleCode);
     setFeedback(
       status === 'APPROVED'
-        ? `Note de frais ${target?.ref} approuvée et comptabilisée au Grand Livre (${postedJNo} : ${target?.ohadaAccount} / 571100) — Budget mis à jour !`
-        : `Note de frais ${target?.ref} rejetée.`
+        ? `Note de frais ${res.ref} approuvée et comptabilisée au Grand Livre (${res.journalNo}) — Budget & alertes mis à jour !`
+        : `Note de frais ${res.ref} rejetée.`
     );
     onRecordAudit({
       eventKey: `AUD-${Date.now().toString().slice(-5)}`,
@@ -471,7 +427,7 @@ export const ExpenseClaimsControlPanel: React.FC<FinanceOpsCommonProps> = ({
       role: roleCode,
       command: status === 'APPROVED' ? 'expenses.m35-p02.approve' : 'expenses.m35-p02.reject',
       decision: 'ALLOW',
-      reason: target?.ref || id,
+      reason: res.ref || id,
     });
   };
 

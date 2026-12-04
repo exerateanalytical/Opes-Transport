@@ -103,32 +103,98 @@ export const EnhancedCheckoutPanel: React.FC<EnhancedCheckoutPanelProps> = ({
     const bagsTotal = extraBags * 2500;
     const subtotal = seatsTotal + bagsTotal;
     const promoUpper = promoCode.trim().toUpperCase();
+    const matchedCampaign = store.promoCampaigns.find(
+      (c) => c.active && c.code.toUpperCase() === promoUpper
+    );
     const matchedVoucher = store.loyaltyVouchers.find(
       (v) => !v.used && v.code.toUpperCase() === promoUpper
     );
-    const promoDiscount =
-      promoUpper === 'VIP10'
-        ? Math.round(subtotal * 0.1)
-        : promoUpper === 'CAM2026'
-          ? Math.min(2000, subtotal)
-          : matchedVoucher
-            ? Math.min(matchedVoucher.discountXaf, subtotal)
-            : 0;
+    const promoDiscount = matchedCampaign
+      ? Math.round(subtotal * (matchedCampaign.discountPct / 100))
+      : promoUpper === 'CAM2026'
+        ? Math.min(2000, subtotal)
+        : matchedVoucher
+          ? Math.min(matchedVoucher.discountXaf, subtotal)
+          : 0;
     const pointsToUse = redeemPoints ? Math.min(store.customerLoyaltyPoints, 1000) : 0;
     const pointsDiscount = pointsToUse; // 1 pt = 1 XAF
     const discount = Math.min(subtotal, promoDiscount + pointsDiscount);
     const total = Math.max(0, subtotal - discount);
     const vatIncluded = Math.round((total * 0.1925) / 1.1925);
-    return { seatsTotal, bagsTotal, subtotal, promoDiscount, pointsToUse, discount, total, vatIncluded, matchedVoucherCode: matchedVoucher?.code };
-  }, [trip.fareXaf, tier, selectedSeats.length, tripType, extraBags, promoCode, redeemPoints, store.customerLoyaltyPoints, store.loyaltyVouchers]);
+    return {
+      seatsTotal,
+      bagsTotal,
+      subtotal,
+      promoDiscount,
+      pointsToUse,
+      discount,
+      total,
+      vatIncluded,
+      matchedVoucherCode: matchedVoucher?.code,
+      matchedCampaignCode: matchedCampaign?.code,
+    };
+  }, [
+    trip.fareXaf,
+    tier,
+    selectedSeats.length,
+    tripType,
+    extraBags,
+    promoCode,
+    redeemPoints,
+    store.customerLoyaltyPoints,
+    store.loyaltyVouchers,
+    store.promoCampaigns,
+  ]);
 
-  const handleInitiatePayment = (provider: 'MTN_MOMO' | 'ORANGE_MONEY') => {
+  const handleInitiatePayment = (provider: 'MTN_MOMO' | 'ORANGE_MONEY' | 'TRAVEL_PASS') => {
     if (holdSecondsLeft === 0) {
-      setBanner({ tone: 'danger', text: 'Votre blocage de siège (10 min) a expiré. Cliquez sur "Réinitialiser le blocage" pour continuer.' });
+      setBanner({ tone: 'danger', text: 'Votre blocage de siège (10 min) a expiré. Cliquez sur "Réinitialiser" pour continuer.' });
       return;
     }
     if (!paxName.trim() || !paxIdDoc.trim() || !paxPhone.trim()) {
       setBanner({ tone: 'danger', text: 'Nom complet, N° CNI/Passeport (obligatoire manifeste MINTRANS) et téléphone sont requis.' });
+      return;
+    }
+    if (provider === 'TRAVEL_PASS') {
+      if (store.customerPass.remainingTrips < selectedSeats.length) {
+        setBanner({
+          tone: 'danger',
+          text: `Solde Pass insuffisant (${store.customerPass.remainingTrips} trajet(s) restant(s) pour ${selectedSeats.length} siège(s)). Rechargez votre Pass dans "Travel Pass".`,
+        });
+        return;
+      }
+      const booking = ErpUnifiedStore.createBookingWithGlSync({
+        tripId: trip.id,
+        seats: selectedSeats,
+        tripType,
+        passengerName: paxName.trim(),
+        passengerIdDoc: paxIdDoc.trim(),
+        passengerPhone: paxPhone.trim(),
+        emergencyContact: emergencyContact.trim(),
+        passengerTier: tier,
+        extraBags,
+        promoCode: promoCode.trim().toUpperCase(),
+        loyaltyPointsRedeemed: 0,
+        subtotalXaf: pricing.subtotal,
+        discountXaf: pricing.subtotal,
+        totalPaidXaf: 0,
+        paymentMethod: 'TRAVEL_PASS',
+        channel,
+      });
+      setConfirmedBooking(booking);
+      setPollingState('CONFIRMED');
+      onRecordAudit({
+        eventKey: `BK-${Date.now().toString().slice(-5)}`,
+        actor: paxPhone,
+        role: channel === 'CUSTOMER-PWA' ? 'CUSTOMER' : 'PUBLIC',
+        command: 'booking.checkout.travel_pass',
+        decision: 'ALLOW',
+        reason: `${booking.ticketRef}_PASS_${store.customerPass.passId}_SEATS_${selectedSeats.join('-')}`,
+      });
+      setBanner({
+        tone: 'success',
+        text: `Billet ${booking.ticketRef} validé par Pass Voyage (${store.customerPass.passId}) — ${selectedSeats.length} trajet(s) déduit(s) et sièges synchronisés.`,
+      });
       return;
     }
 
@@ -330,9 +396,9 @@ export const EnhancedCheckoutPanel: React.FC<EnhancedCheckoutPanelProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-2 border-t border-[#EDF2F6] items-center">
               <div>
                 <label className="block font-semibold text-[#465A69] mb-1">
-                  <Tag className="w-3.5 h-3.5 inline mr-1" /> Code Promo (ex: VIP10 ou CAM2026)
+                  <Tag className="w-3.5 h-3.5 inline mr-1" /> Code Promo ({store.promoCampaigns.filter((c) => c.active).map((c) => `${c.code} -${c.discountPct}%`).join(', ') || 'VIP10'})
                 </label>
-                <input value={promoCode} onChange={(e) => setPromoCode(e.target.value)} placeholder="VIP10 (-10%)" className="erp-input w-full min-h-[36px] uppercase font-mono" />
+                <input value={promoCode} onChange={(e) => setPromoCode(e.target.value)} placeholder="VIP10 / NOEL2026" className="erp-input w-full min-h-[36px] uppercase font-mono" />
               </div>
               <label className="inline-flex items-center gap-2 p-2.5 border border-[#D6DFE7] rounded-[6px] bg-[#F6F8FA] cursor-pointer mt-4 sm:mt-5">
                 <input type="checkbox" checked={redeemPoints} onChange={(e) => setRedeemPoints(e.target.checked)} />
@@ -379,6 +445,15 @@ export const EnhancedCheckoutPanel: React.FC<EnhancedCheckoutPanelProps> = ({
                 <Smartphone className="w-4 h-4 text-[#C26D1F]" />
                 <span>Payer avec Orange Money</span>
               </button>
+              <button
+                type="button"
+                disabled={pollingState === 'AWAITING_USSD' || store.customerPass.remainingTrips < selectedSeats.length}
+                onClick={() => handleInitiatePayment('TRAVEL_PASS')}
+                className="erp-btn-secondary w-full min-h-[42px] text-xs inline-flex items-center justify-center gap-1.5 border-[#176448] text-[#176448] disabled:opacity-50"
+              >
+                <Ticket className="w-4 h-4 text-[#176448]" />
+                <span>Payer avec Mon Pass (-{selectedSeats.length} · Solde: {store.customerPass.remainingTrips})</span>
+              </button>
               <div className="text-[11px] text-[#465A69] flex items-center gap-1 justify-center">
                 <ShieldCheck className="w-3.5 h-3.5 text-[#176448]" />
                 <span>Synchronisation auto Sièges + Client + GL</span>
@@ -407,18 +482,25 @@ export const CustomerLiveBookingsPanel: React.FC<CustomerLiveBookingsPanelProps>
   const store = useErpStore();
   const [feedback, setFeedback] = useState<{ tone: 'success' | 'warning' | 'info'; text: string } | null>(null);
 
-  const handleRequestAction = (id: string, nextStatus: 'RESCHEDULE_REQUESTED' | 'REFUND_REQUESTED') => {
+  const handleRequestAction = (id: string, nextStatus: 'RESCHEDULE_REQUESTED') => {
     ErpUnifiedStore.update((prev) => ({
       ...prev,
       bookings: prev.bookings.map((b) => (b.id === id ? { ...b, status: nextStatus } : b)),
     }));
     setFeedback({
-      tone: nextStatus === 'RESCHEDULE_REQUESTED' ? 'info' : 'warning',
-      text:
-        nextStatus === 'RESCHEDULE_REQUESTED'
-          ? 'Demande de reprogrammation / changement de siège transmise au guichet.'
-          : 'Demande d’annulation et remboursement Mobile Money enregistrée.',
+      tone: 'info',
+      text: 'Demande de reprogrammation / changement de siège transmise au guichet.',
     });
+  };
+
+  const handleCancelAndRefund = (id: string) => {
+    const res = ErpUnifiedStore.cancelAndRefundBooking(id, 'CUSTOMER');
+    if (res.ok) {
+      setFeedback({
+        tone: 'success',
+        text: `Billet annulé & remboursé : sièges libérés sur le départ, avoir comptable posté au Grand Livre (${res.journalNo}) et dossier M41 ouvert.`,
+      });
+    }
   };
 
   return (
@@ -472,7 +554,13 @@ export const CustomerLiveBookingsPanel: React.FC<CustomerLiveBookingsPanelProps>
                 <td className="p-3 text-right font-bold">{formatXaf(bk.totalPaidXaf, locale)}</td>
                 <td className="p-3 text-center">
                   <StatusLabel
-                    tone={bk.status === 'CONFIRMED' || bk.status === 'BOARDED' ? 'success' : bk.status === 'REFUND_REQUESTED' ? 'danger' : 'warning'}
+                    tone={
+                      bk.status === 'CONFIRMED' || bk.status === 'BOARDED'
+                        ? 'success'
+                        : bk.status === 'REFUND_REQUESTED' || bk.status === 'CANCELLED'
+                          ? 'danger'
+                          : 'warning'
+                    }
                     label={bk.status.replace(/_/g, ' ')}
                   />
                 </td>
@@ -511,9 +599,9 @@ export const CustomerLiveBookingsPanel: React.FC<CustomerLiveBookingsPanelProps>
                         <RefreshCw className="w-3 h-3 text-[#17446B]" />
                         <span>Modifier</span>
                       </button>
-                      <button type="button" onClick={() => handleRequestAction(bk.id, 'REFUND_REQUESTED')} className="erp-btn-secondary min-h-[28px] px-2 text-[11px] inline-flex items-center gap-1">
+                      <button type="button" onClick={() => handleCancelAndRefund(bk.id)} className="erp-btn-secondary min-h-[28px] px-2 text-[11px] inline-flex items-center gap-1">
                         <XCircle className="w-3 h-3 text-[#A12222]" />
-                        <span>Rembourser</span>
+                        <span>Annuler &amp; Rembourser</span>
                       </button>
                     </>
                   )}

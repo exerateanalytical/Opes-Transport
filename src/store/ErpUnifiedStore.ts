@@ -19,8 +19,10 @@ import {
   SYNTHETIC_PARCELS,
   SYNTHETIC_SUPPORT_CASES,
   SYNTHETIC_TRIPS,
+  SYNTHETIC_VEHICLES,
   SYNTHETIC_WORK_ORDERS,
   TripRecord,
+  VehicleRecord,
   WorkOrderRecord,
 } from '../data/domainSeedData';
 import {
@@ -226,10 +228,40 @@ export interface LiveBookingRecord {
   discountXaf: number;
   vatXaf: number;
   totalPaidXaf: number;
-  paymentMethod: 'MTN_MOMO' | 'ORANGE_MONEY' | 'CASH' | 'SPLIT_CASH_MOMO' | 'CORPORATE';
+  paymentMethod: 'MTN_MOMO' | 'ORANGE_MONEY' | 'CASH' | 'SPLIT_CASH_MOMO' | 'CORPORATE' | 'TRAVEL_PASS';
   channel: 'PUBLIC-WEB' | 'CUSTOMER-PWA' | 'AGENCY-POS';
   status: 'CONFIRMED' | 'BOARDED' | 'RESCHEDULE_REQUESTED' | 'REFUND_REQUESTED' | 'CANCELLED';
   createdAtIso: string;
+  postedJournalNo?: string;
+}
+
+export interface PromoCampaignRecord {
+  code: string;
+  discountPct: number;
+  active: boolean;
+  createdAtIso: string;
+}
+
+export interface CustomerTravelPassState {
+  passId: string;
+  tier: 'SILVER' | 'GOLD' | 'PLATINUM';
+  remainingTrips: number;
+  totalTripsUsed: number;
+  co2SavedKg: number;
+  expiresAt: string;
+}
+
+export interface UnifiedExpenseClaim {
+  id: string;
+  ref: string;
+  employeeName: string;
+  branchId: string;
+  category: string;
+  ohadaAccount: string;
+  date: string;
+  amountXaf: number;
+  receiptAttached: boolean;
+  status: 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED';
   postedJournalNo?: string;
 }
 
@@ -531,6 +563,7 @@ export interface ErpUnifiedState {
   disciplinaryCases: HrDisciplinaryCase[];
   // Operations, Booking, Customer & Dedicated Roles
   trips: TripRecord[];
+  vehicles: VehicleRecord[];
   bookings: LiveBookingRecord[];
   parcels: ExtendedParcelRecord[];
   workOrders: ExtendedWorkOrder[];
@@ -539,18 +572,23 @@ export interface ErpUnifiedState {
   receptionistLogs: ReceptionistEntry[];
   shiftHandovers: ShiftHandoverRecord[];
   supportCases: SupportCaseRecord[];
+  expenseClaims: UnifiedExpenseClaim[];
+  promoCampaigns: PromoCampaignRecord[];
+  customerPass: CustomerTravelPassState;
   loyaltyVouchers: { code: string; discountXaf: number; issuedAtIso: string; used: boolean }[];
   customerLoyaltyPoints: number;
 }
 
 type Listener = () => void;
 
+const STORAGE_KEY = 'camtransport_erp_unified_v1';
+
 class ErpUnifiedStoreManager {
   private state: ErpUnifiedState;
   private listeners = new Set<Listener>();
 
   constructor() {
-    this.state = {
+    const seedState: ErpUnifiedState = {
       accounts: INITIAL_SYSCOHADA_ACCOUNTS,
       journals: INITIAL_SYSCOHADA_JOURNALS,
       periods: INITIAL_FISCAL_PERIODS,
@@ -849,6 +887,7 @@ class ErpUnifiedStoreManager {
         heldSeats: [...tr.heldSeats],
         blockedSeats: [...tr.blockedSeats],
       })),
+      vehicles: SYNTHETIC_VEHICLES.map((v) => ({ ...v })),
       bookings: [
         {
           id: 'BK-SEED-01',
@@ -951,13 +990,118 @@ class ErpUnifiedStoreManager {
       ],
       shiftHandovers: [],
       supportCases: SYNTHETIC_SUPPORT_CASES.map((c) => ({ ...c })),
+      expenseClaims: [
+        {
+          id: 'EXP-01',
+          ref: 'NDF-2026-412',
+          employeeName: "Samuel Eto'o Ndong",
+          branchId: 'YAO-MVA',
+          category: 'Per Diem & Péages Route',
+          ohadaAccount: '638400',
+          date: '2026-12-01',
+          amountXaf: 85000,
+          receiptAttached: true,
+          status: 'APPROVED',
+        },
+        {
+          id: 'EXP-02',
+          ref: 'NDF-2026-413',
+          employeeName: 'Jean-Paul Mbarga',
+          branchId: 'YAO-MVA',
+          category: 'Achat Urgent Pièces Atelier',
+          ohadaAccount: '624100',
+          date: '2026-12-02',
+          amountXaf: 165000,
+          receiptAttached: true,
+          status: 'PENDING_APPROVAL',
+        },
+        {
+          id: 'EXP-03',
+          ref: 'NDF-2026-414',
+          employeeName: 'Mireille Fotso',
+          branchId: 'DLA-AKW',
+          category: 'Fournitures Guichet & Rouleaux Thermiques',
+          ohadaAccount: '604700',
+          date: '2026-12-02',
+          amountXaf: 48000,
+          receiptAttached: true,
+          status: 'PENDING_APPROVAL',
+        },
+        {
+          id: 'EXP-04',
+          ref: 'NDF-2026-415',
+          employeeName: 'Alain Kamga',
+          branchId: 'DLA-AKW',
+          category: 'Hébergement Mission Garoua',
+          ohadaAccount: '638400',
+          date: '2026-12-03',
+          amountXaf: 112000,
+          receiptAttached: true,
+          status: 'APPROVED',
+        },
+      ],
+      promoCampaigns: [
+        { code: 'VIP10', discountPct: 10, active: true, createdAtIso: '2026-11-01T08:00:00Z' },
+        { code: 'NOEL2026', discountPct: 15, active: true, createdAtIso: '2026-12-01T08:00:00Z' },
+      ],
+      customerPass: {
+        passId: 'PASS-CM-2026-0419',
+        tier: 'GOLD',
+        remainingTrips: 8,
+        totalTripsUsed: 12,
+        co2SavedKg: 18.4,
+        expiresAt: '2027-06-30',
+      },
       loyaltyVouchers: [],
       customerLoyaltyPoints: 2450,
     };
+
+    this.state = this.hydrateFromStorage(seedState);
     this.syncBudgetAlerts();
   }
 
+  private hydrateFromStorage(fallback: ErpUnifiedState): ErpUnifiedState {
+    if (typeof window === 'undefined') return fallback;
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY);
+      if (!raw) return fallback;
+      const parsed = JSON.parse(raw) as Partial<ErpUnifiedState>;
+      if (!parsed || typeof parsed !== 'object') return fallback;
+      return {
+        ...fallback,
+        ...parsed,
+        customerPass: parsed.customerPass ? { ...fallback.customerPass, ...parsed.customerPass } : fallback.customerPass,
+        vehicles: Array.isArray(parsed.vehicles) && parsed.vehicles.length > 0 ? parsed.vehicles : fallback.vehicles,
+        expenseClaims: Array.isArray(parsed.expenseClaims) && parsed.expenseClaims.length > 0 ? parsed.expenseClaims : fallback.expenseClaims,
+        promoCampaigns: Array.isArray(parsed.promoCampaigns) && parsed.promoCampaigns.length > 0 ? parsed.promoCampaigns : fallback.promoCampaigns,
+      };
+    } catch {
+      return fallback;
+    }
+  }
+
+  private persistToStorage(): void {
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
+    } catch {
+      // Ignore storage quota errors in restricted iframe modes
+    }
+  }
+
+  resetPersistedData(): void {
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.removeItem(STORAGE_KEY);
+        window.location.reload();
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
   private emit(): void {
+    this.persistToStorage();
     this.listeners.forEach((fn) => fn());
   }
 
@@ -1152,6 +1296,8 @@ class ErpUnifiedStoreManager {
     };
 
     const earnedPoints = Math.round(params.totalPaidXaf / 100);
+    const usedPromoUpper = params.promoCode.trim().toUpperCase();
+    const isPassPayment = params.paymentMethod === 'TRAVEL_PASS';
 
     this.update(
       (prev) => ({
@@ -1166,7 +1312,20 @@ class ErpUnifiedStoreManager {
             : t
         ),
         bookings: [booking, ...prev.bookings],
-        journals: [glEntry, ...prev.journals],
+        journals: params.totalPaidXaf > 0 ? [glEntry, ...prev.journals] : prev.journals,
+        loyaltyVouchers: usedPromoUpper
+          ? prev.loyaltyVouchers.map((v) =>
+              v.code.toUpperCase() === usedPromoUpper ? { ...v, used: true } : v
+            )
+          : prev.loyaltyVouchers,
+        customerPass: isPassPayment
+          ? {
+              ...prev.customerPass,
+              remainingTrips: Math.max(0, prev.customerPass.remainingTrips - params.seats.length),
+              totalTripsUsed: prev.customerPass.totalTripsUsed + params.seats.length,
+              co2SavedKg: Number((prev.customerPass.co2SavedKg + 2.3 * params.seats.length).toFixed(1)),
+            }
+          : prev.customerPass,
         customerLoyaltyPoints: Math.max(
           0,
           prev.customerLoyaltyPoints - params.loyaltyPointsRedeemed + earnedPoints
@@ -1512,6 +1671,326 @@ class ErpUnifiedStoreManager {
           ? { ...c, status, slaHoursRemaining: status === 'RESOLVED' ? 0 : c.slaHoursRemaining }
           : c
       ),
+    }));
+  }
+
+  // Cross-module helper: Customer Travel Pass Top-Up → Updates Pass Balance + Posts Deferred Revenue (VE) to GL
+  topUpTravelPass(tripsAdded: number, amountXaf: number, paymentMethod: 'MTN_MOMO' | 'ORANGE_MONEY') {
+    const today = new Date().toISOString().slice(0, 10);
+    const vatXaf = Math.round((amountXaf * 0.1925) / 1.1925);
+    const htXaf = Math.max(0, amountXaf - vatXaf);
+    const jNo = `VE-PASS-${Date.now().toString().slice(-4)}`;
+    this.update((prev) => ({
+      ...prev,
+      customerPass: {
+        ...prev.customerPass,
+        remainingTrips: prev.customerPass.remainingTrips + tripsAdded,
+        tier: prev.customerPass.remainingTrips + tripsAdded >= 15 ? 'PLATINUM' : 'GOLD',
+      },
+      customerLoyaltyPoints: prev.customerLoyaltyPoints + Math.round(amountXaf / 100),
+    }));
+    this.postJournal({
+      id: `JRN-PASS-${Date.now()}`,
+      journalNo: jNo,
+      journalCode: 'VE',
+      postingDate: today,
+      periodCode: today.slice(0, 7),
+      branchId: 'YAO-MVA',
+      sourceModule: 'M13-PASS',
+      sourceDocRef: this.state.customerPass.passId,
+      description: `Recharge Pass Voyage ${this.state.customerPass.passId} (+${tripsAdded} trajets via ${paymentMethod})`,
+      status: 'POSTED',
+      makerName: 'CUSTOMER',
+      approverName: 'PASS-AUTO-GL',
+      hashDigest: `PASS${Date.now().toString(16)}`,
+      lines: [
+        { id: `PS-${Date.now()}-1`, accountCode: '521100', label: `Encaissement ${paymentMethod} recharge pass`, debitXaf: amountXaf, creditXaf: 0, costCenter: 'CC-TERMINALS', branchId: 'YAO-MVA' },
+        { id: `PS-${Date.now()}-2`, accountCode: '706100', label: `Abonnements & Pass Voyages (+${tripsAdded})`, debitXaf: 0, creditXaf: htXaf, costCenter: 'CC-FLEET-OPS', branchId: 'YAO-MVA' },
+        { id: `PS-${Date.now()}-3`, accountCode: '443100', label: `TVA collectée 19.25% pass`, debitXaf: 0, creditXaf: vatXaf, costCenter: 'CC-TREASURY', branchId: 'YAO-MVA' },
+      ],
+    });
+    return { journalNo: jNo };
+  }
+
+  // Cross-module helper: Booking Cancellation & Refund → Releases Trip Seats + Posts Credit Note to GL + Logs M41 Case
+  cancelAndRefundBooking(bookingId: string, actorRole = 'CUSTOMER'): { ok: boolean; journalNo?: string } {
+    const bk = this.state.bookings.find((b) => b.id === bookingId);
+    if (!bk || bk.status === 'CANCELLED') return { ok: false };
+    const today = new Date().toISOString().slice(0, 10);
+    const jNo = `VE-AVO-${Date.now().toString().slice(-4)}`;
+    const htXaf = Math.max(0, bk.totalPaidXaf - bk.vatXaf);
+
+    this.update((prev) => ({
+      ...prev,
+      bookings: prev.bookings.map((b) => (b.id === bookingId ? { ...b, status: 'CANCELLED' } : b)),
+      trips: prev.trips.map((tr) =>
+        tr.id === bk.tripId
+          ? { ...tr, occupiedSeats: tr.occupiedSeats.filter((s) => !bk.seats.includes(s)) }
+          : tr
+      ),
+    }));
+
+    if (bk.totalPaidXaf > 0) {
+      this.postJournal({
+        id: `JRN-REF-${Date.now()}`,
+        journalNo: jNo,
+        journalCode: 'VE',
+        postingDate: today,
+        periodCode: today.slice(0, 7),
+        branchId: 'YAO-MVA',
+        sourceModule: 'M07-REFUND',
+        sourceDocRef: bk.ticketRef,
+        description: `Avoir & remboursement billet ${bk.ticketRef} (${bk.passengerName})`,
+        status: 'POSTED',
+        makerName: actorRole,
+        approverName: 'REFUND-AUTO-GL',
+        hashDigest: `REF${Date.now().toString(16)}`,
+        lines: [
+          { id: `RF-${Date.now()}-1`, accountCode: '706100', label: `Annulation billet ${bk.ticketRef}`, debitXaf: htXaf, creditXaf: 0, costCenter: 'CC-FLEET-OPS', branchId: 'YAO-MVA' },
+          { id: `RF-${Date.now()}-2`, accountCode: '443100', label: `Régularisation TVA 19.25% ${bk.ticketRef}`, debitXaf: bk.vatXaf, creditXaf: 0, costCenter: 'CC-TREASURY', branchId: 'YAO-MVA' },
+          { id: `RF-${Date.now()}-3`, accountCode: '521100', label: `Remboursement client ${bk.paymentMethod}`, debitXaf: 0, creditXaf: bk.totalPaidXaf, costCenter: 'CC-TERMINALS', branchId: 'YAO-MVA' },
+        ],
+      });
+    }
+
+    this.submitSupportCase({
+      branchId: 'BR-YAO-01',
+      customerMask: bk.passengerPhone,
+      category: 'TICKET_REFUND',
+      subjectRef: `Refund processed for ${bk.ticketRef} (${bk.seats.join(', ')}) — GL ${jNo}`,
+    });
+
+    return { ok: true, journalNo: jNo };
+  }
+
+  // Cross-module helper: M09/M42 Promotional Campaign → Immediately Active in Checkout
+  addPromoCampaign(code: string, discountPct: number) {
+    const clean = code.trim().toUpperCase();
+    if (!clean) return;
+    this.update((prev) => ({
+      ...prev,
+      promoCampaigns: [
+        { code: clean, discountPct: Math.min(50, Math.max(1, discountPct)), active: true, createdAtIso: new Date().toISOString() },
+        ...prev.promoCampaigns.filter((p) => p.code !== clean),
+      ],
+    }));
+  }
+
+  // Cross-module helper: M05 Fleet Registration → Updates store.vehicles AND registers Coach in M37 Fixed Assets
+  registerVehicleWithAssetSync(vehicle: VehicleRecord, acquisitionCostXaf = 72000000) {
+    const today = new Date().toISOString().slice(0, 10);
+    const assetId = `FA-COACH-${Date.now().toString().slice(-4)}`;
+    const newAsset: FixedAssetRecord = {
+      id: assetId,
+      assetCode: `BUS-${vehicle.plate}`,
+      name: `${vehicle.model} (${vehicle.plate})`,
+      category: 'Matériel de Transport (Autocars)',
+      accountCode: '245000',
+      accumDepAccountCode: '284500',
+      expenseAccountCode: '681300',
+      branchId: vehicle.homeBranchId,
+      acquisitionDate: today,
+      acquisitionCostXaf,
+      residualValueXaf: Math.round(acquisitionCostXaf * 0.1),
+      usefulLifeMonths: 60,
+      monthsDepreciated: 0,
+      accumulatedDepXaf: 0,
+      status: 'IN_SERVICE',
+    };
+    this.update((prev) => ({
+      ...prev,
+      vehicles: [vehicle, ...prev.vehicles.filter((v) => v.plate !== vehicle.plate)],
+      fixedAssets: [newAsset, ...prev.fixedAssets],
+    }));
+  }
+
+  // Cross-module helper: M24 Fuel Voucher → Posts Diesel Expense (604200 / 571100) + Evaluates 90% Budget Alerts
+  issueFuelVoucherWithGlSync(params: {
+    vehiclePlate: string;
+    liters: number;
+    stationName: string;
+    branchId: string;
+    actorRole: string;
+  }) {
+    const unitPriceXaf = 828; // Cameroon regulated diesel pump price XAF/L
+    const totalXaf = Math.round(params.liters * unitPriceXaf);
+    const today = new Date().toISOString().slice(0, 10);
+    const jNo = `AC-FUEL-${Date.now().toString().slice(-4)}`;
+    this.postJournal({
+      id: `JRN-FUEL-${Date.now()}`,
+      journalNo: jNo,
+      journalCode: 'AC',
+      postingDate: today,
+      periodCode: today.slice(0, 7),
+      branchId: params.branchId,
+      sourceModule: 'M24-FUEL',
+      sourceDocRef: `FUEL-${params.vehiclePlate}-${Date.now().toString().slice(-3)}`,
+      description: `Bon carburant ${params.liters} L gasoil — Car ${params.vehiclePlate} (${params.stationName})`,
+      status: 'POSTED',
+      makerName: params.actorRole,
+      approverName: 'FUEL-AUTO-GL',
+      hashDigest: `FUEL${Date.now().toString(16)}`,
+      lines: [
+        { id: `FL-${Date.now()}-1`, accountCode: '604200', label: `Gasoil ${params.liters}L (${params.vehiclePlate})`, debitXaf: totalXaf, creditXaf: 0, costCenter: 'CC-FLEET-OPS', branchId: params.branchId },
+        { id: `FL-${Date.now()}-2`, accountCode: '401100', label: `Fournisseur carburant ${params.stationName}`, debitXaf: 0, creditXaf: totalXaf, costCenter: 'CC-FLEET-OPS', branchId: params.branchId },
+      ],
+    });
+    return { journalNo: jNo, totalXaf };
+  }
+
+  // Cross-module helper: M28 Purchase Order → Syncs Live AP Vendor Bill (3-Way Match) + Replenishes Stock
+  createPurchaseOrderWithApSync(params: {
+    poRef: string;
+    vendorName: string;
+    sku: string;
+    qty: number;
+    unitCostXaf: number;
+    branchId: string;
+  }) {
+    const ht = params.qty * params.unitCostXaf;
+    const vat = Math.round(ht * 0.1925);
+    const ttc = ht + vat;
+    const today = new Date().toISOString().slice(0, 10);
+    const due = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+    const newBill: ApVendorBillRecord = {
+      id: `AP-BILL-${Date.now().toString().slice(-4)}`,
+      billNo: `FRN-${params.poRef.slice(-4)}`,
+      poRef: params.poRef,
+      receiptRef: `BL-${params.poRef.slice(-4)}`,
+      vendorName: params.vendorName,
+      expenseAccountCode: '624100',
+      costCenter: 'CC-WORKSHOP',
+      poAmountXaf: ht,
+      receivedAmountXaf: ht,
+      billedHtXaf: ht,
+      vatXaf: vat,
+      totalTtcXaf: ttc,
+      threeWayMatch: 'MATCHED',
+      status: 'PENDING_MATCH',
+      dueDate: due,
+    };
+    this.update((prev) => ({
+      ...prev,
+      apBills: [newBill, ...prev.apBills],
+      stockItems: prev.stockItems.map((s) =>
+        s.sku === params.sku
+          ? {
+              ...s,
+              qtyOnHand: s.qtyOnHand + params.qty,
+              fifoLayers: [...s.fifoLayers, { qty: params.qty, unitCostXaf: params.unitCostXaf, date: today }],
+            }
+          : s
+      ),
+    }));
+    return newBill;
+  }
+
+  // Cross-module helper: M15 Commercial Quote / Proforma → Syncs directly into M32 AR Invoices & Quotes
+  createCorporateQuoteInAr(params: {
+    docRef: string;
+    isProforma: boolean;
+    customerName: string;
+    description: string;
+    totalHtXaf: number;
+  }) {
+    const vat = Math.round(params.totalHtXaf * 0.1925);
+    const today = new Date().toISOString().slice(0, 10);
+    const due = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+    const rec: ArInvoiceRecord = {
+      id: `AR-DOC-${Date.now().toString().slice(-4)}`,
+      docType: params.isProforma ? 'INVOICE' : 'QUOTE',
+      invoiceNo: params.docRef,
+      customerName: params.customerName,
+      customerNiu: 'M012600009911C',
+      issueDate: today,
+      dueDate: due,
+      subtotalHtXaf: params.totalHtXaf,
+      vatXaf: vat,
+      totalTtcXaf: params.totalHtXaf + vat,
+      paidXaf: 0,
+      status: 'SENT',
+      dunningLevel: 0,
+      description: params.description,
+    };
+    this.update((prev) => ({
+      ...prev,
+      arInvoices: [rec, ...prev.arInvoices],
+    }));
+    return rec;
+  }
+
+  // Cross-module helper: M35 Expense Claims (Unified Store + Auto GL Sync + Budget Alert Trigger)
+  addExpenseClaim(claim: Omit<UnifiedExpenseClaim, 'id' | 'ref' | 'status'>): UnifiedExpenseClaim {
+    const next: UnifiedExpenseClaim = {
+      ...claim,
+      id: `EXP-${Date.now()}`,
+      ref: `NDF-2026-${String(416 + this.state.expenseClaims.length)}`,
+      status: 'PENDING_APPROVAL',
+    };
+    this.update((prev) => ({
+      ...prev,
+      expenseClaims: [next, ...prev.expenseClaims],
+    }));
+    return next;
+  }
+
+  decideExpenseClaim(id: string, status: 'APPROVED' | 'REJECTED', actorRole: string): { ref?: string; journalNo?: string } {
+    const target = this.state.expenseClaims.find((c) => c.id === id);
+    if (!target) return {};
+    let postedJNo = '';
+    if (status === 'APPROVED') {
+      const today = new Date().toISOString().slice(0, 10);
+      postedJNo = `CA-NDF-${Date.now().toString().slice(-4)}`;
+      this.postJournal({
+        id: `JRN-NDF-${Date.now()}`,
+        journalNo: postedJNo,
+        journalCode: 'CA',
+        postingDate: today,
+        periodCode: today.slice(0, 7),
+        branchId: target.branchId,
+        sourceModule: 'M35-EXPENSES',
+        sourceDocRef: target.ref,
+        description: `Note de frais ${target.ref} — ${target.employeeName} (${target.category})`,
+        status: 'POSTED',
+        makerName: actorRole,
+        approverName: 'M35-CHECKER-APPROVED',
+        hashDigest: `NDF${Date.now().toString(16)}`,
+        lines: [
+          {
+            id: `NL-${Date.now()}-1`,
+            accountCode: target.ohadaAccount,
+            label: `${target.category} (${target.employeeName})`,
+            debitXaf: target.amountXaf,
+            creditXaf: 0,
+            costCenter: target.ohadaAccount === '624100' ? 'CC-WORKSHOP' : 'CC-TERMINALS',
+            branchId: target.branchId,
+          },
+          {
+            id: `NL-${Date.now()}-2`,
+            accountCode: '571100',
+            label: `Décaissement caisse note de frais ${target.ref}`,
+            debitXaf: 0,
+            creditXaf: target.amountXaf,
+            costCenter: 'CC-TREASURY',
+            branchId: target.branchId,
+          },
+        ],
+      });
+    }
+    this.update((prev) => ({
+      ...prev,
+      expenseClaims: prev.expenseClaims.map((c) =>
+        c.id === id ? { ...c, status, postedJournalNo: postedJNo || c.postedJournalNo } : c
+      ),
+    }));
+    return { ref: target.ref, journalNo: postedJNo || undefined };
+  }
+
+  // Cross-module helper: M23/M29 Add Employee → Persists straight into CNPS HR Registry & Payroll
+  addCnpsEmployee(emp: CnpsEmployeeProfile) {
+    this.update((prev) => ({
+      ...prev,
+      employees: [emp, ...prev.employees.filter((e) => e.code !== emp.code)],
     }));
   }
 }

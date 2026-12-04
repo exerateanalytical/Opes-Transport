@@ -1754,25 +1754,29 @@ export const PublicWebAndCustomerSurface: React.FC<{
           onRecordAudit={onRecordAudit}
         />
       ) : selectedRoute === '/account/pass' ? (
-        <div className="erp-panel p-5 space-y-3 text-sm max-w-xl">
+        <div className="erp-panel p-5 space-y-4 text-sm max-w-2xl">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-lg font-bold text-[#172B3A]">Digital Travel Pass</h2>
+            <div>
+              <h2 className="text-lg font-bold text-[#172B3A]">Digital Travel Pass ({store.customerPass.tier})</h2>
+              <p className="text-xs text-[#465A69]">Utilisable directement au Checkout (-1 trajet) · Synchronisé au Grand Livre</p>
+            </div>
             {onOpenDocument && (
               <button
                 type="button"
                 onClick={() =>
                   onOpenDocument({
                     kind: 'BOARDING_PASS',
-                    docRef: 'PASS-CM-2026-0419',
+                    docRef: store.customerPass.passId,
                     recipientTitle: profileForm.values.name || 'Hervé Mballa',
-                    recipientSubtitle: 'Gold Traveler Tier · Multi-Corridor Pass',
+                    recipientSubtitle: `${store.customerPass.tier} Traveler Tier · Multi-Corridor Pass`,
                     subjectLine: 'VIP Digital Commuter Travel Pass',
-                    issueDate: '2026-12-03',
-                    validUntilOrPeriod: 'Valid 2026',
+                    issueDate: new Date().toISOString().slice(0, 10),
+                    validUntilOrPeriod: `Valid until ${store.customerPass.expiresAt}`,
                     metaFields: [
-                      { label: 'Pass ID', value: 'PASS-CM-2026-0419' },
-                      { label: 'Remaining Trips', value: '8 Trips' },
-                      { label: 'Estimated CO2 Saved', value: '18.4 kgCO2e' },
+                      { label: 'Pass ID', value: store.customerPass.passId },
+                      { label: 'Remaining Trips', value: `${store.customerPass.remainingTrips} Trips` },
+                      { label: 'Trips Completed', value: `${store.customerPass.totalTripsUsed} Trips` },
+                      { label: 'Estimated CO2 Saved', value: `${store.customerPass.co2SavedKg.toFixed(1)} kgCO2e` },
                       { label: 'Mobile Verified', value: profileForm.values.phone || '+237 677 88 99 10' },
                     ],
                     lineItems: [],
@@ -1786,78 +1790,166 @@ export const PublicWebAndCustomerSurface: React.FC<{
               </button>
             )}
           </div>
-          <div className="erp-panel-muted p-4 flex items-center justify-between gap-4">
-            <div className="space-y-1.5 flex-1">
-              <div className="flex justify-between"><span>Status</span><strong>Active Member</strong></div>
-              <div className="flex justify-between"><span>Pass ID</span><strong className="tabular-nums">PASS-CM-2026-0419</strong></div>
-              <div className="flex justify-between"><span>Remaining Trips</span><strong className="tabular-nums">8 Trips</strong></div>
-              <div className="flex justify-between"><span>Estimated CO2 Saved</span><strong className="tabular-nums">18.4 kgCO2e</strong></div>
+          <div className="erp-panel-muted p-4 flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-1.5 flex-1 min-w-[220px]">
+              <div className="flex justify-between"><span>Tier &amp; Status</span><strong className="text-[#176448]">{store.customerPass.tier} · Active</strong></div>
+              <div className="flex justify-between"><span>Pass ID</span><strong className="tabular-nums font-mono">{store.customerPass.passId}</strong></div>
+              <div className="flex justify-between"><span>Remaining Trips</span><strong className="tabular-nums text-[#17446B]">{store.customerPass.remainingTrips} Trips</strong></div>
+              <div className="flex justify-between"><span>Completed Trips</span><strong className="tabular-nums">{store.customerPass.totalTripsUsed} Trips</strong></div>
+              <div className="flex justify-between"><span>Estimated CO2 Saved</span><strong className="tabular-nums">{store.customerPass.co2SavedKg.toFixed(1)} kgCO2e</strong></div>
+              <div className="flex justify-between"><span>Valid Until</span><strong className="tabular-nums">{store.customerPass.expiresAt}</strong></div>
             </div>
-            <QrCodeDisplay docRef="PASS-CM-2026-0419" docType="TRAVEL_PASS" size={82} />
+            <QrCodeDisplay docRef={store.customerPass.passId} docType="TRAVEL_PASS" size={88} />
+          </div>
+          <div className="border-t border-[#EDF2F6] pt-3 space-y-2">
+            <div className="text-xs font-bold text-[#172B3A]">Recharge Travel Pass (Instant Mobile Money + GL Revenue Sync)</div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  const res = ErpUnifiedStore.topUpTravelPass(5, 32500, 'MTN_MOMO');
+                  onRecordAudit({
+                    eventKey: `PASS-${Date.now().toString().slice(-5)}`,
+                    actor: profileForm.values.phone || 'customer.pwa',
+                    role: 'CUSTOMER',
+                    command: 'customer.pass.topup.mtn_momo',
+                    decision: 'ALLOW',
+                    reason: `+5_TRIPS_32500_XAF_GL_${res.journalNo}`,
+                  });
+                  setSurfaceFeedback({
+                    tone: 'success',
+                    text: `Pass rechargé (+5 trajets via MTN MoMo) — Solde live : ${store.customerPass.remainingTrips + 5} trajets · GL ${res.journalNo}.`,
+                  });
+                }}
+                className="erp-btn-primary text-xs min-h-[42px]"
+              >
+                +5 Trajets — 32 500 XAF (MTN MoMo)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const res = ErpUnifiedStore.topUpTravelPass(10, 60000, 'ORANGE_MONEY');
+                  onRecordAudit({
+                    eventKey: `PASS-${Date.now().toString().slice(-5)}`,
+                    actor: profileForm.values.phone || 'customer.pwa',
+                    role: 'CUSTOMER',
+                    command: 'customer.pass.topup.orange_money',
+                    decision: 'ALLOW',
+                    reason: `+10_TRIPS_60000_XAF_GL_${res.journalNo}`,
+                  });
+                  setSurfaceFeedback({
+                    tone: 'success',
+                    text: `Pass rechargé (+10 trajets via Orange Money) — Solde live : ${store.customerPass.remainingTrips + 10} trajets · GL ${res.journalNo}.`,
+                  });
+                }}
+                className="erp-btn-secondary text-xs min-h-[42px]"
+              >
+                +10 Trajets — 60 000 XAF (Orange Money)
+              </button>
+            </div>
           </div>
         </div>
       ) : selectedRoute === '/account/support' || selectedRoute === '/support' ? (
-        <div className="erp-panel p-5 space-y-3 text-sm max-w-xl">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-lg font-bold text-[#172B3A]">Customer Support</h2>
-            <AutoSaveStatusIndicator
-              status={supportForm.autoSaveStatus}
-              label={supportForm.autoSaveLabel}
+        <div className="space-y-4 max-w-3xl">
+          <div className="erp-panel p-5 space-y-3 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-lg font-bold text-[#172B3A]">Customer Support</h2>
+              <AutoSaveStatusIndicator
+                status={supportForm.autoSaveStatus}
+                label={supportForm.autoSaveLabel}
+              />
+            </div>
+            <textarea
+              rows={3}
+              value={supportForm.values.message}
+              onChange={(e) => supportForm.setField('message', e.target.value)}
+              placeholder="Describe your ticket, parcel, or refund question..."
+              className="erp-input w-full"
             />
-          </div>
-          <textarea
-            rows={3}
-            value={supportForm.values.message}
-            onChange={(e) => supportForm.setField('message', e.target.value)}
-            placeholder="Describe your ticket, parcel, or refund question..."
-            className="erp-input w-full"
-          />
-          <button
-            type="button"
-            disabled={!supportForm.values.message.trim() || supportForm.isSubmitting}
-            onClick={() => {
-              void supportForm.handleSubmit(async (vals) => {
-                if (backendStatus === 'JAVA_CONNECTED') {
-                  const res = await executeModuleCommandApi(
-                    'M20',
-                    'crm.m20-p03.create-case',
-                    { message: vals.message, route: selectedRoute },
-                    false
-                  );
-                  if (!res.ok) {
-                    setSurfaceFeedback({
-                      tone: 'warning',
-                      text: res.problem?.detail || 'Support inquiry could not be submitted.',
-                    });
-                    return;
+            <button
+              type="button"
+              disabled={!supportForm.values.message.trim() || supportForm.isSubmitting}
+              onClick={() => {
+                void supportForm.handleSubmit(async (vals) => {
+                  if (backendStatus === 'JAVA_CONNECTED') {
+                    const res = await executeModuleCommandApi(
+                      'M20',
+                      'crm.m20-p03.create-case',
+                      { message: vals.message, route: selectedRoute },
+                      false
+                    );
+                    if (!res.ok) {
+                      setSurfaceFeedback({
+                        tone: 'warning',
+                        text: res.problem?.detail || 'Support inquiry could not be submitted.',
+                      });
+                      return;
+                    }
                   }
-                }
-                const createdCase = ErpUnifiedStore.submitSupportCase({
-                  branchId: 'BR-YAO-01',
-                  customerMask: profileForm.values.phone || '+237 677****10',
-                  category: 'TICKET_REFUND',
-                  subjectRef: vals.message.trim().slice(0, 80),
+                  const createdCase = ErpUnifiedStore.submitSupportCase({
+                    branchId: 'BR-YAO-01',
+                    customerMask: profileForm.values.phone || '+237 677****10',
+                    category: 'TICKET_REFUND',
+                    subjectRef: vals.message.trim().slice(0, 80),
+                  });
+                  onRecordAudit({
+                    eventKey: `AUD-${Date.now().toString().slice(-5)}`,
+                    actor: mode === 'PUBLIC-WEB' ? 'guest.public' : 'customer.pwa',
+                    role: mode === 'PUBLIC-WEB' ? 'PUBLIC' : 'CUSTOMER',
+                    command: 'support.case.submit',
+                    decision: 'ALLOW',
+                    reason: createdCase.caseId,
+                  });
+                  setSurfaceFeedback({
+                    tone: 'success',
+                    text: `Support ticket ${createdCase.caseId} opened — now live in Customer Support Desk (M41).`,
+                  });
+                  supportForm.resetForm();
                 });
-                onRecordAudit({
-                  eventKey: `AUD-${Date.now().toString().slice(-5)}`,
-                  actor: mode === 'PUBLIC-WEB' ? 'guest.public' : 'customer.pwa',
-                  role: mode === 'PUBLIC-WEB' ? 'PUBLIC' : 'CUSTOMER',
-                  command: 'support.case.submit',
-                  decision: 'ALLOW',
-                  reason: createdCase.caseId,
-                });
-                setSurfaceFeedback({
-                  tone: 'success',
-                  text: `Support ticket ${createdCase.caseId} opened — now live in Customer Support Desk (M41).`,
-                });
-                supportForm.resetForm();
-              });
-            }}
-            className="erp-btn-primary inline-flex items-center gap-2"
-          >
-            <Headphones className="w-4 h-4" aria-hidden="true" />
-            <span>Submit Inquiry</span>
-          </button>
+              }}
+              className="erp-btn-primary inline-flex items-center gap-2"
+            >
+              <Headphones className="w-4 h-4" aria-hidden="true" />
+              <span>Submit Inquiry</span>
+            </button>
+          </div>
+
+          <div className="erp-panel p-5 space-y-3 text-sm">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-base font-bold text-[#172B3A]">My Support Tickets (Live M41 Sync · {store.supportCases.length})</h3>
+              <span className="text-xs text-[#465A69]">Updated live by Support Agents</span>
+            </div>
+            <div className="overflow-x-auto border border-[#D6DFE7] rounded-[6px]">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#EDF2F6] text-[#465A69]">
+                  <tr>
+                    <th className="p-2.5 font-semibold">Case ID</th>
+                    <th className="p-2.5 font-semibold">Category &amp; Subject</th>
+                    <th className="p-2.5 font-semibold text-right">SLA</th>
+                    <th className="p-2.5 font-semibold text-center">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EDF2F6] bg-white tabular-nums">
+                  {store.supportCases.map((cs) => (
+                    <tr key={cs.caseId} className="hover:bg-[#F6F8FA]">
+                      <td className="p-2.5 font-mono font-bold text-[#17446B]">{cs.caseId}</td>
+                      <td className="p-2.5">
+                        <div className="font-semibold text-[#172B3A]">{cs.subjectRef}</div>
+                        <div className="text-[11px] text-[#465A69]">{cs.category.replace(/_/g, ' ')} · {cs.branchId}</div>
+                      </td>
+                      <td className="p-2.5 text-right">{cs.status === 'RESOLVED' ? 'Closed' : `${cs.slaHoursRemaining}h left`}</td>
+                      <td className="p-2.5 text-center">
+                        <StatusLabel
+                          tone={cs.status === 'RESOLVED' ? 'success' : cs.status === 'IN_REVIEW' ? 'info' : 'warning'}
+                          label={cs.status.replace(/_/g, ' ')}
+                        />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
       ) : (
         <div className="space-y-5 sm:space-y-6">

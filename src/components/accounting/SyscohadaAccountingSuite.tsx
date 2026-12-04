@@ -1464,6 +1464,14 @@ export const SyscohadaAccountingSuite: React.FC<SyscohadaAccountingSuiteProps> =
           </button>
           <button
             type="button"
+            onClick={() => window.print()}
+            className="erp-btn-secondary min-h-[40px] px-3 text-xs inline-flex items-center gap-1.5"
+          >
+            <Printer className="w-4 h-4 text-[#17446B]" aria-hidden="true" />
+            <span>Imprimer / PDF</span>
+          </button>
+          <button
+            type="button"
             onClick={() => exportSyscohadaFecAuditFile(accounts, journals, letterhead.niuTaxId, '2026-12')}
             className="erp-btn-primary min-h-[40px] px-3 text-xs inline-flex items-center gap-1.5"
           >
@@ -3071,7 +3079,8 @@ export const FixedAssetsDepreciationPanel: React.FC<{
   onOpenDocument: (doc: DocumentTemplatePayload) => void;
   onRecordAudit: (entry: Omit<AuditChainEntry, 'seq' | 'digest' | 'timestampIso'>) => void;
 }> = ({ locale, roleCode, onOpenDocument, onRecordAudit }) => {
-  const [assets, setAssets] = useState<FixedAssetRecord[]>(INITIAL_FIXED_ASSETS);
+  const unified = useErpStore();
+  const assets = unified.fixedAssets;
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const totalCost = assets.reduce((s, a) => s + a.acquisitionCostXaf, 0);
@@ -3082,9 +3091,19 @@ export const FixedAssetsDepreciationPanel: React.FC<{
     Math.round((a.acquisitionCostXaf - a.residualValueXaf) / a.usefulLifeMonths);
 
   const handleRunMonthlyDepreciation = () => {
-    const totalRun = assets.reduce((s, a) => s + monthlyDotation(a), 0);
-    setAssets((prev) =>
-      prev.map((a) => {
+    const activeAssets = assets.filter((a) => a.status === 'IN_SERVICE' && a.accumulatedDepXaf < a.acquisitionCostXaf - a.residualValueXaf);
+    const totalRun = activeAssets.reduce((s, a) => s + monthlyDotation(a), 0);
+    if (totalRun <= 0) {
+      setFeedback('Toutes les immobilisations en service sont déjà totalement amorties.');
+      return;
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    const jNo = `OD-DEP-${Date.now().toString().slice(-4)}`;
+
+    ErpUnifiedStore.update((prev) => ({
+      ...prev,
+      fixedAssets: prev.fixedAssets.map((a) => {
+        if (a.status !== 'IN_SERVICE') return a;
         const dot = monthlyDotation(a);
         const maxDep = a.acquisitionCostXaf - a.residualValueXaf;
         const nextAccum = Math.min(maxDep, a.accumulatedDepXaf + dot);
@@ -3094,10 +3113,47 @@ export const FixedAssetsDepreciationPanel: React.FC<{
           accumulatedDepXaf: nextAccum,
           status: nextAccum >= maxDep ? 'FULLY_DEPRECIATED' : a.status,
         };
-      })
-    );
+      }),
+    }));
+
+    ErpUnifiedStore.postJournal({
+      id: `JRN-DEP-${Date.now()}`,
+      journalNo: jNo,
+      journalCode: 'OD',
+      postingDate: today,
+      periodCode: today.slice(0, 7),
+      branchId: 'HQ-YAO',
+      sourceModule: 'M37-ASSETS',
+      sourceDocRef: `DEP-${today.slice(0, 7)}`,
+      description: `Dotation mensuelle amortissements SYSCOHADA (${activeAssets.length} immobilisations)`,
+      status: 'POSTED',
+      makerName: roleCode,
+      approverName: 'SYSCOHADA-AUTO-DEP',
+      hashDigest: `DEP${Date.now().toString(16)}`,
+      lines: [
+        {
+          id: `DP-${Date.now()}-1`,
+          accountCode: '681300',
+          label: `Dotations aux amortissements corporels (${today.slice(0, 7)})`,
+          debitXaf: totalRun,
+          creditXaf: 0,
+          costCenter: 'CC-FLEET-OPS',
+          branchId: 'HQ-YAO',
+        },
+        {
+          id: `DP-${Date.now()}-2`,
+          accountCode: '284500',
+          label: `Amortissements cumulés matériel de transport & équipements`,
+          debitXaf: 0,
+          creditXaf: totalRun,
+          costCenter: 'CC-FLEET-OPS',
+          branchId: 'HQ-YAO',
+        },
+      ],
+    });
+
     setFeedback(
-      `Dotation mensuelle aux amortissements (681300 / 28xx) calculée et comptabilisée : ${formatXaf(totalRun, locale)}.`
+      `Dotation mensuelle aux amortissements (681300 / 284500) postée au Grand Livre (${jNo}) : ${formatXaf(totalRun, locale)}.`
     );
     onRecordAudit({
       eventKey: `AUD-${Date.now().toString().slice(-5)}`,
@@ -3105,7 +3161,7 @@ export const FixedAssetsDepreciationPanel: React.FC<{
       role: roleCode,
       command: 'assets.m37-p02.post-depreciation',
       decision: 'ALLOW',
-      reason: `DEP_RUN_${totalRun}_XAF`,
+      reason: `DEP_RUN_${totalRun}_XAF_GL_${jNo}`,
     });
   };
 

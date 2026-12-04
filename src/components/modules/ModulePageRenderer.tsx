@@ -1342,8 +1342,8 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
           {/* Recharts Financial Analytics Dashboard (Balance Sheet & Cash Flow — Monthly/Quarterly/Annual) */}
           <FinancialDashboard
             statements={biStatements}
-            accounts={INITIAL_SYSCOHADA_ACCOUNTS}
-            journals={INITIAL_SYSCOHADA_JOURNALS}
+            accounts={erpStore.accounts}
+            journals={erpStore.journals}
             auditChain={auditChain}
             locale={locale}
             letterhead={letterhead}
@@ -2143,7 +2143,7 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EDF2F6]">
-                {vehiclesList.map((v) => (
+                {erpStore.vehicles.map((v) => (
                   <tr key={v.plate} className="hover:bg-[#F6F8FA]">
                     <td className="p-3.5 tabular-nums font-bold">{v.plate}</td>
                     <td className="p-3.5">{v.model}</td>
@@ -2215,6 +2215,12 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
                 onClick={() => {
                   const released = ErpUnifiedStore.releaseWorkOrderSafety(selectedWoId);
                   if (released.vehiclePlate) {
+                    ErpUnifiedStore.update((prev) => ({
+                      ...prev,
+                      vehicles: prev.vehicles.map((v) =>
+                        v.plate === released.vehiclePlate ? { ...v, safetyStatus: 'CLEARED' } : v
+                      ),
+                    }));
                     setVehiclesList((prev) =>
                       prev.map((v) =>
                         v.plate === released.vehiclePlate ? { ...v, safetyStatus: 'CLEARED' } : v
@@ -3131,10 +3137,22 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
               irppWithheldXaf: Math.round(baseSalary * 0.085),
             };
             setEmployeesList((prev) => [created, ...prev]);
+            ErpUnifiedStore.addCnpsEmployee({
+              ...created,
+              cnpsMatricule: vals.cnpsNumber || `CM-405-${Date.now().toString().slice(-6)}-1`,
+              riskClass: vals.roleTitle.toLowerCase().includes('driver') || vals.roleTitle.toLowerCase().includes('mechanic') ? 'HIGH' : 'MEDIUM',
+              transportAllowanceXaf: Math.round(allowances * 0.5),
+              housingAllowanceXaf: Math.round(allowances * 0.5),
+              overtimeHoursMonth: 0,
+              bankRib: 'CM21 10005 00214 084912201 48',
+              contractType: (vals.contractType === 'CDD' || vals.contractType === 'STAGE' ? vals.contractType : 'CDI'),
+              leaveBalanceDays: 18,
+              department: vals.department || 'Operations',
+            });
             setCustomEmployee360Map((prev) => ({ ...prev, [code]: detail360 }));
             setActionFeedback({
               tone: 'success',
-              text: `Employee ${created.fullName} (${code}) added with full 360° profile, contract, and shift roster.`,
+              text: `Employee ${created.fullName} (${code}) added and synced live to HR Directory (M29), Drivers (M23), and CNPS Payroll (M31).`,
             });
             onRecordAudit({
               eventKey: `AUD-${Date.now().toString().slice(-5)}`,
@@ -3376,7 +3394,8 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
               safetyStatus: 'CLEARED',
             };
             setVehiclesList((prev) => [v, ...prev]);
-            setActionFeedback({ tone: 'success', text: `Coach ${v.plate} registered to fleet.` });
+            ErpUnifiedStore.registerVehicleWithAssetSync(v);
+            setActionFeedback({ tone: 'success', text: `Coach ${v.plate} registered to Fleet (M05) & Fixed Asset Register (M37 Class 245000).` });
           })
         }
         submitLabel="Register Coach"
@@ -3439,22 +3458,37 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
         onClose={() => setActivePopup(null)}
         onSubmit={() =>
           poForm.handleSubmit((vals) => {
+            const poRef = `PO-2026-${Date.now().toString().slice(-3)}`;
+            const stockPart = erpStore.stockItems.find((s) => s.sku === vals.sku) || erpStore.stockItems[0];
+            const qty = Math.max(1, Number(vals.qty || 1));
+            const unitPrice = stockPart?.unitCostCmpXaf || 185000;
+            const partName = stockPart?.name || vals.sku;
+            const createdBill = ErpUnifiedStore.createPurchaseOrderWithApSync({
+              poRef,
+              vendorName: vals.vendor,
+              sku: stockPart?.sku || vals.sku,
+              qty,
+              unitCostXaf: unitPrice,
+              branchId: vals.deliveryBranch || branchId,
+            });
+            setActionFeedback({
+              tone: 'success',
+              text: `PO ${poRef} issued: +${qty} stock added & 3-Way Matched AP Bill ${createdBill.billNo} synced to M28/M32!`,
+            });
             void executeCommand(
               activePage?.actions[0]?.permission || 'procurement.m28-p01.create',
-              `Purchase Order (${vals.qty} × ${vals.sku} to ${vals.vendor})`
+              `Purchase Order (${qty} × ${stockPart?.sku || vals.sku} to ${vals.vendor})`
             );
-            const part = SPARE_PARTS_STOCK.find((s) => s.sku === vals.sku) || SPARE_PARTS_STOCK[0];
-            const qty = Number(vals.qty || 1);
             onOpenDocument({
               kind: 'PURCHASE_ORDER',
-              docRef: `PO-2026-${Date.now().toString().slice(-3)}`,
+              docRef: poRef,
               recipientTitle: vals.vendor,
               recipientSubtitle: `Delivery Terminal: ${vals.deliveryBranch}`,
-              subjectLine: `Official Spare Parts Purchase Order — ${part.name}`,
+              subjectLine: `Official Spare Parts Purchase Order — ${partName}`,
               issueDate: new Date().toISOString().slice(0, 10),
               validUntilOrPeriod: 'Net 30 Days',
               lineItems: [
-                { description: `${part.sku} — ${part.name}`, qty, unitPriceXaf: part.unitCostXaf, totalXaf: qty * part.unitCostXaf },
+                { description: `${stockPart?.sku || vals.sku} — ${partName}`, qty, unitPriceXaf: unitPrice, totalXaf: qty * unitPrice },
               ],
               notes: vals.notes,
             });
@@ -3484,7 +3518,7 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
               onChange={(e) => poForm.setField('sku', e.target.value)}
               className="erp-input w-full"
             >
-              {SPARE_PARTS_STOCK.map((item) => (
+              {erpStore.stockItems.map((item) => (
                 <option key={item.sku} value={item.sku}>{item.sku} — {item.name}</option>
               ))}
             </select>
@@ -3526,12 +3560,23 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
         isSubmitting={fuelForm.isSubmitting}
         onClose={() => setActivePopup(null)}
         onSubmit={() =>
-          fuelForm.handleSubmit((vals) =>
-            executeCommand(
+          fuelForm.handleSubmit((vals) => {
+            const glRes = ErpUnifiedStore.issueFuelVoucherWithGlSync({
+              vehiclePlate: vals.vehiclePlate,
+              liters: Math.max(1, Number(vals.liters || 0)),
+              stationName: vals.stationName || 'TRADEX',
+              branchId,
+              actorRole: roleCode,
+            });
+            setActionFeedback({
+              tone: 'success',
+              text: `Fuel voucher ${vals.liters}L (${formatXaf(glRes.totalXaf, locale)}) posted to GL ${glRes.journalNo} (604200 / 401100) — Budget alerts re-evaluated!`,
+            });
+            return executeCommand(
               activePage?.actions[0]?.permission || 'fuel.m24-p01.issue',
-              `Fuel Voucher: ${vals.liters}L for Coach ${vals.vehiclePlate}`
-            )
-          )
+              `Fuel Voucher: ${vals.liters}L for Coach ${vals.vehiclePlate} (GL ${glRes.journalNo})`
+            );
+          })
         }
         submitLabel="Authorize Fuel Voucher"
       >
@@ -3544,7 +3589,7 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
               onChange={(e) => fuelForm.setField('vehiclePlate', e.target.value)}
               className="erp-input w-full"
             >
-              {vehiclesList.map((v) => (
+              {erpStore.vehicles.map((v) => (
                 <option key={v.plate} value={v.plate}>{v.plate} · {v.model}</option>
               ))}
             </select>
@@ -3595,12 +3640,17 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
         isSubmitting={promoForm.isSubmitting}
         onClose={() => setActivePopup(null)}
         onSubmit={() =>
-          promoForm.handleSubmit((vals) =>
-            executeCommand(
+          promoForm.handleSubmit((vals) => {
+            ErpUnifiedStore.addPromoCampaign(vals.code, Number(vals.discountPct || 10));
+            setActionFeedback({
+              tone: 'success',
+              text: `Promo code ${vals.code.toUpperCase()} (-${vals.discountPct}%) published — now active live in Customer & Public Booking Checkout!`,
+            });
+            return executeCommand(
               activePage?.actions[0]?.permission || 'fares.m09-p02.publish',
               `Published Promo ${vals.code} (${vals.discountPct}%)`
-            )
-          )
+            );
+          })
         }
         submitLabel="Publish Campaign"
       >
@@ -3695,9 +3745,21 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
             const qty = Number(vals.qty || 1);
             const unit = Number(vals.unitPriceXaf || 15000);
             const isProforma = vals.docKind === 'PROFORMA_INVOICE';
+            const docRef = `${isProforma ? 'PRO' : 'QUO'}-2026-${Date.now().toString().slice(-4)}`;
+            ErpUnifiedStore.createCorporateQuoteInAr({
+              docRef,
+              isProforma,
+              customerName: vals.recipient,
+              description: vals.description || vals.subject,
+              totalHtXaf: qty * unit,
+            });
+            setActionFeedback({
+              tone: 'success',
+              text: `${isProforma ? 'Proforma' : 'Quotation'} ${docRef} synced live to M32 AR Invoices & Quotes!`,
+            });
             onOpenDocument({
               kind: isProforma ? 'PROFORMA_INVOICE' : 'QUOTATION',
-              docRef: `${isProforma ? 'PRO' : 'QUO'}-2026-${Date.now().toString().slice(-4)}`,
+              docRef,
               recipientTitle: vals.recipient,
               subjectLine: vals.subject,
               issueDate: new Date().toISOString().slice(0, 10),
@@ -3770,12 +3832,26 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
         isSubmitting={expenseForm.isSubmitting}
         onClose={() => setActivePopup(null)}
         onSubmit={() =>
-          expenseForm.handleSubmit((vals) =>
-            executeCommand(
+          expenseForm.handleSubmit((vals) => {
+            const amt = Math.max(0, Number(vals.amountXaf || 0));
+            const created = ErpUnifiedStore.addExpenseClaim({
+              employeeName: roleCode.replace(/_/g, ' '),
+              branchId,
+              category: vals.description || 'Mission & Per Diem',
+              ohadaAccount: '638400',
+              date: new Date().toISOString().slice(0, 10),
+              amountXaf: amt,
+              receiptAttached: true,
+            });
+            setActionFeedback({
+              tone: 'success',
+              text: `Expense claim ${created.ref} (${formatXaf(amt, locale)}) synced live to M35 Expense Control for Manager approval.`,
+            });
+            return executeCommand(
               activePage?.actions[0]?.permission || 'expenses.m35-p01.submit',
-              `Expense: ${vals.description} (${formatXaf(Number(vals.amountXaf || 0), locale)})`
-            )
-          )
+              `Expense: ${vals.description} (${formatXaf(amt, locale)})`
+            );
+          })
         }
         submitLabel="Submit for Approval"
       >
@@ -3883,13 +3959,18 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
         isSubmitting={safetyForm.isSubmitting}
         onClose={() => setActivePopup(null)}
         onSubmit={() =>
-          safetyForm.handleSubmit((vals) =>
-            executeCommand(
+          safetyForm.handleSubmit((vals) => {
+            ErpUnifiedStore.updateSupportCaseStatus(vals.caseRef, 'RESOLVED');
+            setActionFeedback({
+              tone: 'success',
+              text: `Case ${vals.caseRef} marked RESOLVED and synced live to Support Desk (M41) & Customer Account.`,
+            });
+            return executeCommand(
               activePage?.actions[0]?.permission || 'support.m41-p02.resolve',
               `Case ${vals.caseRef} Updated`,
               vals.note || 'Reviewed'
-            )
-          )
+            );
+          })
         }
         submitLabel="Submit Resolution Update"
       >
@@ -3902,8 +3983,8 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
               onChange={(e) => safetyForm.setField('caseRef', e.target.value)}
               className="erp-input w-full"
             >
-              {SYNTHETIC_SUPPORT_CASES.map((cs) => (
-                <option key={cs.caseId} value={cs.caseId}>{cs.caseId} — {cs.category}</option>
+              {erpStore.supportCases.map((cs) => (
+                <option key={cs.caseId} value={cs.caseId}>{cs.caseId} — {cs.category} ({cs.status})</option>
               ))}
             </select>
           </div>

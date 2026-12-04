@@ -246,6 +246,38 @@ export const RoleWorkspaceView: React.FC<RoleWorkspaceViewProps> = ({
               </button>
             );
           })}
+          {(roleCode === 'ACCOUNTANT' || roleCode === 'FINANCE_MANAGER' || roleCode === 'HQ_EXEC') && (
+            <>
+              <button type="button" onClick={() => onNavigateModulePage('M32', 'M32-P02')} className="erp-btn-secondary inline-flex items-center gap-1.5 text-xs">
+                <BookOpen className="w-3.5 h-3.5 text-[#17446B]" aria-hidden="true" />
+                <span>Grand Livre &amp; Clôture</span>
+              </button>
+              <button type="button" onClick={() => onNavigateModulePage('M32', 'M32-OPERATIONS')} className="erp-btn-secondary inline-flex items-center gap-1.5 text-xs">
+                <Landmark className="w-3.5 h-3.5 text-[#176448]" aria-hidden="true" />
+                <span>Facturation AR / AP / Stock</span>
+              </button>
+              <button type="button" onClick={() => onNavigateModulePage('M32', 'M32-BUDGET')} className="erp-btn-secondary inline-flex items-center gap-1.5 text-xs">
+                <PieChart className="w-3.5 h-3.5 text-[#C26D1F]" aria-hidden="true" />
+                <span>Budget &amp; Alertes 90%</span>
+              </button>
+              <button type="button" onClick={() => onNavigateModulePage('M32', 'M32-BANK_RECON')} className="erp-btn-secondary inline-flex items-center gap-1.5 text-xs">
+                <BarChart3 className="w-3.5 h-3.5 text-[#17446B]" aria-hidden="true" />
+                <span>Rapprochement Bancaire</span>
+              </button>
+            </>
+          )}
+          {(roleCode === 'HR_MANAGER' || roleCode === 'PAYROLL_OFFICER') && (
+            <>
+              <button type="button" onClick={() => onNavigateModulePage('M29')} className="erp-btn-secondary inline-flex items-center gap-1.5 text-xs">
+                <UserCheck className="w-3.5 h-3.5 text-[#17446B]" aria-hidden="true" />
+                <span>Dossiers RH &amp; Congés ({pendingLeavesCount})</span>
+              </button>
+              <button type="button" onClick={() => onNavigateModulePage('M31')} className="erp-btn-secondary inline-flex items-center gap-1.5 text-xs">
+                <FileSpreadsheet className="w-3.5 h-3.5 text-[#176448]" aria-hidden="true" />
+                <span>Paie CNPS / IRPP &amp; DIPE</span>
+              </button>
+            </>
+          )}
         </div>
       </section>
 
@@ -613,10 +645,16 @@ export const RoleWorkspaceView: React.FC<RoleWorkspaceViewProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#EDF2F6] bg-white">
-                    {SYNTHETIC_EMPLOYEES.map((emp) => (
+                    {store.employees.map((emp) => (
                       <tr key={emp.code} className="hover:bg-[#F6F8FA]">
-                        <td className="p-3 font-medium">{emp.fullName.replace(' (DEMO)', '')}</td>
-                        <td className="p-3">{emp.roleTitle}</td>
+                        <td className="p-3">
+                          <div className="font-medium text-[#172B3A]">{emp.fullName.replace(' (DEMO)', '')}</div>
+                          <div className="text-[11px] text-[#465A69] font-mono">{emp.code} · CNPS {emp.cnpsMatricule}</div>
+                        </td>
+                        <td className="p-3">
+                          <div>{emp.roleTitle}</div>
+                          <div className="text-[11px] text-[#465A69]">{emp.contractType} · {emp.department}</div>
+                        </td>
                         <td className="p-3 tabular-nums">{maskPhoneForRole('+237677112233', roleCode)}</td>
                         <td className="p-3 text-right tabular-nums font-semibold">
                           {canSeeRestrictedSalary(roleCode) ? (

@@ -48,10 +48,12 @@ import {
   BudgetNotificationService,
   BudgetThresholdAlert,
 } from '../../services/accounting/BudgetNotificationService';
+import { ErpUnifiedStore, useErpStore } from '../../store/ErpUnifiedStore';
 import {
   AlertTriangle,
   Menu,
   X,
+  RotateCcw,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
@@ -201,6 +203,7 @@ export const UniversalAppShell: React.FC = () => {
   const [oidcNotice, setOidcNotice] = useState<{ tone: 'info' | 'warning' | 'success'; text: string } | null>(null);
   const [oidcAuthenticated, setOidcAuthenticated] = useState<boolean>(() => Boolean(getAccessToken()));
 
+  const erpStore = useErpStore();
   const [tasks, setTasks] = useState<WorkflowTaskItem[]>(SYNTHETIC_TASKS);
   const [budgetAlertsVersion, setBudgetAlertsVersion] = useState<number>(0);
   const [auditChain, setAuditChain] = useState<AuditChainEntry[]>(INITIAL_AUDIT_CHAIN);
@@ -319,7 +322,23 @@ export const UniversalAppShell: React.FC = () => {
   const scopedBudgetAlerts: BudgetThresholdAlert[] =
     budgetAlertsVersion >= 0 ? BudgetNotificationService.getAlertsForRole(roleCode) : [];
   const unreadBudgetAlerts = scopedBudgetAlerts.filter((a) => !a.acknowledged);
-  const totalNotifCount = scopedTasks.length + unreadBudgetAlerts.length;
+
+  // Live cross-module pending action counts synced from ErpUnifiedStore
+  const pendingHrLeaves = ['HR_MANAGER', 'PAYROLL_OFFICER', 'HQ_EXEC', 'BRANCH_MANAGER'].includes(roleCode)
+    ? erpStore.leaveRequests.filter((l) => l.status === 'PENDING_HR')
+    : [];
+  const pendingGlApprovals = ['FINANCE_MANAGER', 'ACCOUNTANT', 'HQ_EXEC', 'AUDITOR'].includes(roleCode)
+    ? erpStore.journals.filter((j) => j.status === 'PENDING_APPROVAL')
+    : [];
+  const openSupportCases = ['CUSTOMER_SUPPORT', 'HQ_EXEC', 'BRANCH_MANAGER'].includes(roleCode)
+    ? erpStore.supportCases.filter((c) => c.status !== 'RESOLVED')
+    : [];
+  const liveCrossModuleAlertCount =
+    (pendingHrLeaves.length > 0 ? 1 : 0) +
+    (pendingGlApprovals.length > 0 ? 1 : 0) +
+    (openSupportCases.length > 0 ? 1 : 0);
+
+  const totalNotifCount = scopedTasks.length + unreadBudgetAlerts.length + liveCrossModuleAlertCount;
 
   const recordAudit = (entry: Omit<AuditChainEntry, 'seq' | 'digest' | 'timestampIso'>) => {
     setAuditChain((prev) => [
@@ -604,8 +623,10 @@ export const UniversalAppShell: React.FC = () => {
           <div className="text-xs font-bold uppercase tracking-wide text-[#D6DFE7]">
             Client Travel Account
           </div>
-          <div className="text-sm font-bold text-white truncate">PASS-CM-2026-0419</div>
-          <div className="text-xs text-[#D6DFE7]">Gold Member · 8 Trips Left</div>
+          <div className="text-sm font-bold text-white truncate font-mono">{erpStore.customerPass.passId}</div>
+          <div className="text-xs text-[#D6DFE7] tabular-nums">
+            {erpStore.customerPass.tier} · {erpStore.customerPass.remainingTrips} Trips Left · {erpStore.customerLoyaltyPoints} pts
+          </div>
         </div>
       )}
 
@@ -682,8 +703,12 @@ export const UniversalAppShell: React.FC = () => {
           <div className="text-xs font-bold uppercase tracking-wide text-[#D6DFE7]">
             Employee Self-Service
           </div>
-          <div className="text-sm font-bold text-white truncate">Samuel Eto&apos;o Ndong</div>
-          <div className="text-xs text-[#D6DFE7]">EMP-0012 · Senior Coach Driver</div>
+          <div className="text-sm font-bold text-white truncate">
+            {erpStore.employees[0]?.fullName || "Samuel Eto'o Ndong"}
+          </div>
+          <div className="text-xs text-[#D6DFE7] truncate">
+            {erpStore.employees[0]?.code || 'EMP-001'} · {erpStore.employees[0]?.roleTitle || 'Senior Coach Driver'}
+          </div>
         </div>
       )}
 
@@ -1311,7 +1336,60 @@ export const UniversalAppShell: React.FC = () => {
                         </div>
                       )}
 
-                      {scopedTasks.length === 0 && scopedBudgetAlerts.length === 0 ? (
+                      {liveCrossModuleAlertCount > 0 && (
+                        <div className="space-y-1.5 border-b border-[#EDF2F6] pb-3">
+                          <div className="text-[11px] font-bold uppercase tracking-wide text-[#17446B]">
+                            Live Cross-Module Action Queue
+                          </div>
+                          {pendingGlApprovals.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setNotificationsOpen(false);
+                                setRoute({ kind: 'MODULE', moduleId: 'M32', pageId: 'M32-APPROVALS' });
+                              }}
+                              className="w-full text-left p-2.5 bg-[#FFF8F1] hover:bg-[#FEF0DF] border border-[#EBD1B5] rounded-[6px] text-xs flex items-center justify-between gap-2"
+                            >
+                              <span className="font-semibold text-[#172B3A]">
+                                {pendingGlApprovals.length} High-Value GL Entry awaiting Dual Sign-Off
+                              </span>
+                              <span className="font-mono font-bold text-[#8A4609]">M32</span>
+                            </button>
+                          )}
+                          {pendingHrLeaves.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setNotificationsOpen(false);
+                                setRoute({ kind: 'MODULE', moduleId: 'M29' });
+                              }}
+                              className="w-full text-left p-2.5 bg-[#F6F8FA] hover:bg-[#EAF2FA] border border-[#D6DFE7] rounded-[6px] text-xs flex items-center justify-between gap-2"
+                            >
+                              <span className="font-semibold text-[#172B3A]">
+                                {pendingHrLeaves.length} Employee Leave Request(s) pending HR review
+                              </span>
+                              <span className="font-mono font-bold text-[#17446B]">M29</span>
+                            </button>
+                          )}
+                          {openSupportCases.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setNotificationsOpen(false);
+                                setRoute({ kind: 'MODULE', moduleId: 'M41' });
+                              }}
+                              className="w-full text-left p-2.5 bg-[#F6F8FA] hover:bg-[#EAF2FA] border border-[#D6DFE7] rounded-[6px] text-xs flex items-center justify-between gap-2"
+                            >
+                              <span className="font-semibold text-[#172B3A]">
+                                {openSupportCases.length} Open Customer Support / Refund Ticket(s)
+                              </span>
+                              <span className="font-mono font-bold text-[#176448]">M41</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {scopedTasks.length === 0 && scopedBudgetAlerts.length === 0 && liveCrossModuleAlertCount === 0 ? (
                         <p className="text-sm text-[#465A69]">{t(locale, 'noNotifications')}</p>
                       ) : scopedTasks.length > 0 ? (
                         <ul className="space-y-2 max-h-56 overflow-y-auto">
@@ -1338,6 +1416,18 @@ export const UniversalAppShell: React.FC = () => {
                           ))}
                         </ul>
                       ) : null}
+
+                      <div className="pt-2 border-t border-[#EDF2F6] flex items-center justify-between text-[11px] text-[#465A69]">
+                        <span>Persisted locally across reloads</span>
+                        <button
+                          type="button"
+                          onClick={() => ErpUnifiedStore.resetPersistedData()}
+                          className="inline-flex items-center gap-1 font-semibold text-[#A12222] hover:underline"
+                        >
+                          <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                          <span>Reset Data</span>
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
