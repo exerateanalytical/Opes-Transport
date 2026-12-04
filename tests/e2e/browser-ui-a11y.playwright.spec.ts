@@ -60,7 +60,7 @@ test.describe('CamTransport ERP UI, RBAC Workspaces, Offline Gates & WCAG 2.1 AA
     // Restore online state and inspect Public Portal with protected parcel contact details
     await page.context().setOffline(false);
     await roleSelect.selectOption('PUBLIC');
-    await expect(page.getByRole('heading', { name: 'CamTransport Interurbain' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /CamTransport Interurbain/i })).toBeVisible();
     await expect(page.getByText('Protected')).toBeVisible();
 
     const a11yPublic = await new AxeBuilder({ page })
@@ -69,6 +69,27 @@ test.describe('CamTransport ERP UI, RBAC Workspaces, Offline Gates & WCAG 2.1 AA
     expect(
       a11yPublic.violations.filter((v) => v.impact === 'critical' || v.impact === 'serious')
     ).toEqual([]);
+
+    // Verify Customer Desktop Account has dedicated client sidebar and isolated customer views
+    await roleSelect.selectOption('CUSTOMER');
+    const clientNav = page.getByRole('navigation', { name: 'Client account navigation' });
+    await expect(clientNav).toBeVisible();
+    await clientNav.getByRole('button', { name: 'My bookings' }).click();
+    await expect(page.getByRole('heading', { name: 'My Travel Bookings & Tickets' })).toBeVisible();
+    await clientNav.getByRole('button', { name: 'My rewards' }).click();
+    await expect(page.getByRole('heading', { name: 'Loyalty Points & Travel Rewards' })).toBeVisible();
+
+    const a11yCustomer = await new AxeBuilder({ page })
+      .withTags(['wcag2a', 'wcag2aa'])
+      .analyze();
+    expect(
+      a11yCustomer.violations.filter((v) => v.impact === 'critical' || v.impact === 'serious')
+    ).toEqual([]);
+
+    // Verify QR deep-link Verification Registry page
+    await page.goto('/?verify=QUO-2026-1190&type=QUOTATION');
+    await expect(page.getByRole('heading', { name: /Official QR Document & Ticket Verification Registry/i })).toBeVisible();
+    await expect(page.getByText('Commercial Transport Quotation (Devis)')).toBeVisible();
 
     expect(pageErrors).toEqual([]);
   });

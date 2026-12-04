@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { SPEC_DATA } from '../../data/generatedSpec';
 import {
   SYNTHETIC_TRIPS,
@@ -7,6 +7,9 @@ import {
   SYNTHETIC_EMPLOYEES,
   SYNTHETIC_WORK_ORDERS,
   SYNTHETIC_CORRIDORS,
+  PARCEL_TIMELINES,
+  EMPLOYEE_360_MAP,
+  lookupVerificationRecord,
   AuditChainEntry,
 } from '../../data/domainSeedData';
 import { LocaleCode, formatXaf, formatDoualaDateTime, t } from '../../i18n/translations';
@@ -15,7 +18,16 @@ import {
   ReceiptPreview,
   StatusLabel,
   FeedbackBanner,
+  AgencyLetterheadConfig,
+  OfficialLetterheadBanner,
+  OfficialStampAndSignatureBlock,
+  QuickPopupModal,
 } from '../ui/SharedPrimitives';
+import { QrCodeDisplay } from '../ui/QrCodeDisplay';
+import {
+  DocumentTemplatePayload,
+  triggerCleanDocumentPrint,
+} from '../documents/DocumentTemplateModal';
 import {
   BackendConnectionStatus,
   createIdempotencyKey,
@@ -26,7 +38,34 @@ import {
   submitBlindCashCountApi,
   transitionParcelCustodyApi,
 } from '../../api/erpClient';
-import { Printer, Search, CheckCircle2, ShieldAlert } from 'lucide-react';
+import {
+  Printer,
+  Search,
+  CheckCircle2,
+  ShieldAlert,
+  Ticket,
+  Package,
+  LockKeyhole,
+  Banknote,
+  Smartphone,
+  Bus,
+  MapPin,
+  Armchair,
+  ShieldCheck,
+  Building2,
+  CreditCard,
+  Headphones,
+  Award,
+  Home,
+  Wrench,
+  CalendarPlus,
+  FileText,
+  ArrowRight,
+  Clock,
+  Bell,
+  QrCode,
+  UserCheck,
+} from 'lucide-react';
 
 export type AppSurfaceId =
   | 'WEB-ERP'
@@ -46,6 +85,8 @@ export const AgencyPosSurface: React.FC<{
   locale: LocaleCode;
   isOffline: boolean;
   backendStatus?: BackendConnectionStatus;
+  letterhead?: AgencyLetterheadConfig;
+  onVerifyQr?: (docRef: string, docType: string) => void;
   onRecordAudit: AuditRecorder;
 }> = ({
   branchId,
@@ -53,6 +94,8 @@ export const AgencyPosSurface: React.FC<{
   locale,
   isOffline,
   backendStatus = 'UNAVAILABLE_IN_PREVIEW',
+  letterhead,
+  onVerifyQr,
   onRecordAudit,
 }) => {
   const [posTab, setPosTab] = useState<'TICKETING' | 'PARCELS' | 'SHIFT_CLOSE'>('TICKETING');
@@ -63,6 +106,7 @@ export const AgencyPosSurface: React.FC<{
   const [cashTendered, setCashTendered] = useState('');
   const [tenderMethod, setTenderMethod] = useState<'CASH' | 'MOMO_MTN' | 'ORANGE_MONEY'>('CASH');
   const [issuedPnr, setIssuedPnr] = useState<{ pnr: string; duplicate: boolean } | null>(null);
+  const [issuedWaybill, setIssuedWaybill] = useState<{ wb: string; sender: string; recipient: string; dest: string; fee: number } | null>(null);
   const [posBanner, setPosBanner] = useState<{ tone: 'danger' | 'success' | 'warning'; text: string } | null>(null);
 
   const [senderName, setSenderName] = useState('');
@@ -232,6 +276,13 @@ export const AgencyPosSurface: React.FC<{
       decision: 'ALLOW',
       reason: `${wb}_${parcelDestCity}`,
     });
+    setIssuedWaybill({
+      wb,
+      sender: senderName,
+      recipient: recipientName,
+      dest: parcelDestCity,
+      fee: parcelQuoteXaf,
+    });
     setPosBanner({
       tone: 'success',
       text: `Waybill ${wb} recorded (${parcelWeightKg} kg to ${parcelDestCity}) · ${formatXaf(parcelQuoteXaf, locale)}.`,
@@ -248,19 +299,24 @@ export const AgencyPosSurface: React.FC<{
           <div className="text-sm text-[#465A69]">{branchName} · Shift {shiftClosed ? 'Closed' : 'Open'}</div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {(['TICKETING', 'PARCELS', 'SHIFT_CLOSE'] as const).map((tb) => (
+          {[
+            { id: 'TICKETING' as const, label: '1. Ticket Sale', Icon: Ticket },
+            { id: 'PARCELS' as const, label: '2. Parcel Intake', Icon: Package },
+            { id: 'SHIFT_CLOSE' as const, label: '3. Close Shift', Icon: LockKeyhole },
+          ].map(({ id, label, Icon }) => (
             <button
-              key={tb}
+              key={id}
               type="button"
               onClick={() => {
-                setPosTab(tb);
+                setPosTab(id);
                 setPosBanner(null);
               }}
-              className={`px-4 py-2 min-h-[44px] border rounded-[6px] text-sm font-semibold ${
-                posTab === tb ? 'bg-[#17446B] text-white border-[#17446B]' : 'bg-white border-[#D6DFE7] text-[#172B3A]'
+              className={`px-4 py-2 min-h-[44px] border rounded-[6px] text-sm font-semibold inline-flex items-center gap-2 ${
+                posTab === id ? 'bg-[#17446B] text-white border-[#17446B]' : 'bg-white border-[#D6DFE7] text-[#172B3A]'
               }`}
             >
-              {tb === 'TICKETING' ? '1. Ticket Sale' : tb === 'PARCELS' ? '2. Parcel Intake' : '3. Close Shift'}
+              <Icon className="w-4 h-4" aria-hidden="true" />
+              <span>{label}</span>
             </button>
           ))}
         </div>
@@ -293,7 +349,10 @@ export const AgencyPosSurface: React.FC<{
                       tr.id === trip.id ? 'bg-[#17446B] text-white border-[#17446B]' : 'bg-white text-[#172B3A] border-[#D6DFE7]'
                     }`}
                   >
-                    <div className="font-bold tabular-nums">{tr.tripCode}</div>
+                    <div className="font-bold tabular-nums inline-flex items-center gap-1.5">
+                      <Bus className="w-4 h-4" aria-hidden="true" />
+                      <span>{tr.tripCode}</span>
+                    </div>
                     <div>{tr.originCity} → {tr.destCity}</div>
                     <div className="tabular-nums font-semibold">{formatXaf(tr.fareXaf, locale)}</div>
                   </button>
@@ -340,16 +399,21 @@ export const AgencyPosSurface: React.FC<{
               <div className="space-y-1.5">
                 <div className="font-semibold">Payment Method</div>
                 <div className="grid grid-cols-3 gap-2">
-                  {(['CASH', 'MOMO_MTN', 'ORANGE_MONEY'] as const).map((m) => (
+                  {[
+                    { code: 'CASH' as const, label: 'Cash', Icon: Banknote },
+                    { code: 'MOMO_MTN' as const, label: 'MTN MoMo', Icon: Smartphone },
+                    { code: 'ORANGE_MONEY' as const, label: 'Orange Money', Icon: Smartphone },
+                  ].map(({ code, label, Icon }) => (
                     <button
-                      key={m}
+                      key={code}
                       type="button"
-                      onClick={() => setTenderMethod(m)}
-                      className={`min-h-[46px] px-2 border rounded-[6px] font-semibold text-xs ${
-                        tenderMethod === m ? 'bg-[#17446B] text-white border-[#17446B]' : 'bg-white border-[#D6DFE7]'
+                      onClick={() => setTenderMethod(code)}
+                      className={`min-h-[46px] px-2 border rounded-[6px] font-semibold text-xs inline-flex items-center justify-center gap-1.5 ${
+                        tenderMethod === code ? 'bg-[#17446B] text-white border-[#17446B]' : 'bg-white border-[#D6DFE7]'
                       }`}
                     >
-                      {m === 'CASH' ? 'Cash' : m === 'MOMO_MTN' ? 'MTN MoMo' : 'Orange Money'}
+                      <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>{label}</span>
                     </button>
                   ))}
                 </div>
@@ -379,7 +443,7 @@ export const AgencyPosSurface: React.FC<{
                   <div className="text-xl font-bold tabular-nums">{formatXaf(trip.fareXaf, locale)}</div>
                 </div>
                 <button type="submit" className="erp-btn-primary inline-flex items-center gap-2">
-                  <Printer className="w-4 h-4" />
+                  <Printer className="w-4 h-4" aria-hidden="true" />
                   <span>Collect & Print</span>
                 </button>
               </div>
@@ -395,7 +459,9 @@ export const AgencyPosSurface: React.FC<{
                 branchName={branchName}
                 isDuplicate={issuedPnr.duplicate}
                 locale={locale}
-                onPrint={() => window.print()}
+                letterhead={letterhead}
+                onVerifyQr={onVerifyQr}
+                onPrint={triggerCleanDocumentPrint}
               />
             )}
           </div>
@@ -403,62 +469,95 @@ export const AgencyPosSurface: React.FC<{
       )}
 
       {posTab === 'PARCELS' && (
-        <form onSubmit={handleParcelSubmit} className="erp-panel p-5 space-y-4 text-sm max-w-2xl">
-          <h2 className="text-base font-bold text-[#172B3A]">Parcel Intake & Waybill Issue</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label htmlFor="pos-sender" className="block font-semibold mb-1">Sender Full Name *</label>
-              <input
-                id="pos-sender"
-                type="text"
-                value={senderName}
-                onChange={(e) => setSenderName(e.target.value)}
-                className="erp-input w-full"
-              />
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <form onSubmit={handleParcelSubmit} className="lg:col-span-7 erp-panel p-5 space-y-4 text-sm">
+            <h2 className="text-base font-bold text-[#172B3A]">Parcel Intake & Waybill Issue</h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="pos-sender" className="block font-semibold mb-1">Sender Full Name *</label>
+                <input
+                  id="pos-sender"
+                  type="text"
+                  value={senderName}
+                  onChange={(e) => setSenderName(e.target.value)}
+                  className="erp-input w-full"
+                />
+              </div>
+              <div>
+                <label htmlFor="pos-recipient" className="block font-semibold mb-1">Recipient Full Name *</label>
+                <input
+                  id="pos-recipient"
+                  type="text"
+                  value={recipientName}
+                  onChange={(e) => setRecipientName(e.target.value)}
+                  className="erp-input w-full"
+                />
+              </div>
+              <div>
+                <label htmlFor="pos-dest-city" className="block font-semibold mb-1">Destination Terminal</label>
+                <select
+                  id="pos-dest-city"
+                  value={parcelDestCity}
+                  onChange={(e) => setParcelDestCity(e.target.value)}
+                  className="erp-input w-full"
+                >
+                  {SYNTHETIC_BRANCHES.map((b) => (
+                    <option key={b.id} value={b.name}>{b.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="pos-weight" className="block font-semibold mb-1">Weight (kg)</label>
+                <input
+                  id="pos-weight"
+                  type="number"
+                  min="1"
+                  value={parcelWeightKg}
+                  onChange={(e) => setParcelWeightKg(e.target.value)}
+                  className="erp-input w-full tabular-nums"
+                />
+              </div>
             </div>
-            <div>
-              <label htmlFor="pos-recipient" className="block font-semibold mb-1">Recipient Full Name *</label>
-              <input
-                id="pos-recipient"
-                type="text"
-                value={recipientName}
-                onChange={(e) => setRecipientName(e.target.value)}
-                className="erp-input w-full"
-              />
+            <div className="flex items-center justify-between pt-3 border-t border-[#EDF2F6]">
+              <div>
+                <div className="text-[#465A69] text-xs">Calculated Fee</div>
+                <div className="text-lg font-bold tabular-nums">{formatXaf(parcelQuoteXaf, locale)}</div>
+              </div>
+              <button type="submit" className="erp-btn-primary inline-flex items-center gap-2">
+                <Package className="w-4 h-4" aria-hidden="true" />
+                <span>Issue Waybill & Collect</span>
+              </button>
             </div>
-            <div>
-              <label htmlFor="pos-dest-city" className="block font-semibold mb-1">Destination Terminal</label>
-              <select
-                id="pos-dest-city"
-                value={parcelDestCity}
-                onChange={(e) => setParcelDestCity(e.target.value)}
-                className="erp-input w-full"
+          </form>
+
+          {issuedWaybill && (
+            <div className="lg:col-span-5 erp-panel p-5 space-y-4 text-sm print-receipt">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="text-xs font-bold uppercase text-[#17446B]">Parcel Custody Waybill</div>
+                  <div className="text-lg font-bold tabular-nums">{issuedWaybill.wb}</div>
+                  <div className="text-xs text-[#465A69]">From: {issuedWaybill.sender} → To: {issuedWaybill.recipient}</div>
+                  <div className="text-xs font-semibold mt-1">{issuedWaybill.dest} · {formatXaf(issuedWaybill.fee, locale)}</div>
+                </div>
+                <QrCodeDisplay
+                  docRef={issuedWaybill.wb}
+                  docType="PARCEL_WAYBILL"
+                  size={84}
+                  showVerifyLink={Boolean(onVerifyQr)}
+                  onOpenVerify={onVerifyQr}
+                />
+              </div>
+              <button
+                type="button"
+                onClick={triggerCleanDocumentPrint}
+                className="erp-btn-secondary w-full inline-flex items-center justify-center gap-2 no-print"
               >
-                {SYNTHETIC_BRANCHES.map((b) => (
-                  <option key={b.id} value={b.name}>{b.name}</option>
-                ))}
-              </select>
+                <Printer className="w-4 h-4" aria-hidden="true" />
+                <span>Print Parcel Waybill Label</span>
+              </button>
             </div>
-            <div>
-              <label htmlFor="pos-weight" className="block font-semibold mb-1">Weight (kg)</label>
-              <input
-                id="pos-weight"
-                type="number"
-                min="1"
-                value={parcelWeightKg}
-                onChange={(e) => setParcelWeightKg(e.target.value)}
-                className="erp-input w-full tabular-nums"
-              />
-            </div>
-          </div>
-          <div className="flex items-center justify-between pt-3 border-t border-[#EDF2F6]">
-            <div>
-              <div className="text-[#465A69] text-xs">Calculated Fee</div>
-              <div className="text-lg font-bold tabular-nums">{formatXaf(parcelQuoteXaf, locale)}</div>
-            </div>
-            <button type="submit" className="erp-btn-primary">Issue Waybill & Collect</button>
-          </div>
-        </form>
+          )}
+        </div>
       )}
 
       {posTab === 'SHIFT_CLOSE' && (
@@ -522,9 +621,10 @@ export const AgencyPosSurface: React.FC<{
                 text: `Shift count submitted (${formatXaf(Number(blindCashCount), locale)}). Branch Manager review required for reconciliation.`,
               });
             }}
-            className="erp-btn-primary"
+            className="erp-btn-primary inline-flex items-center gap-2"
           >
-            Submit Shift Cash Count
+            <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+            <span>Submit Shift Cash Count</span>
           </button>
         </div>
       )}
@@ -536,26 +636,69 @@ export const PublicWebAndCustomerSurface: React.FC<{
   mode: 'PUBLIC-WEB' | 'CUSTOMER-PWA';
   locale: LocaleCode;
   backendStatus?: BackendConnectionStatus;
+  letterhead?: AgencyLetterheadConfig;
+  initialVerifyRef?: string;
+  initialVerifyType?: string;
+  activeAccountRoute?: string;
+  onChangeAccountRoute?: (route: string) => void;
   onRecordAudit: AuditRecorder;
-}> = ({ mode, locale, backendStatus = 'UNAVAILABLE_IN_PREVIEW', onRecordAudit }) => {
+}> = ({
+  mode,
+  locale,
+  backendStatus = 'UNAVAILABLE_IN_PREVIEW',
+  letterhead,
+  initialVerifyRef,
+  initialVerifyType,
+  activeAccountRoute,
+  onChangeAccountRoute,
+  onRecordAudit,
+}) => {
   const pages = mode === 'PUBLIC-WEB' ? SPEC_DATA.publicPages : SPEC_DATA.accountPages;
-  const [selectedRoute, setSelectedRoute] = useState<string>(pages[0]?.route || '/');
+  const [internalRoute, setInternalRoute] = useState<string>(
+    initialVerifyRef ? '/tickets/verify' : (pages[0]?.route || '/')
+  );
+  const selectedRoute = mode === 'CUSTOMER-PWA' && activeAccountRoute ? activeAccountRoute : internalRoute;
+  const navigateSurfaceRoute = (nextRoute: string) => {
+    setInternalRoute(nextRoute);
+    if (mode === 'CUSTOMER-PWA' && onChangeAccountRoute) {
+      onChangeAccountRoute(nextRoute);
+    }
+  };
+
   const [originFilter, setOriginFilter] = useState('');
   const [destFilter, setDestFilter] = useState('');
+  const [travelDate, setTravelDate] = useState('2026-12-03');
+  const [passengerCount, setPassengerCount] = useState('1');
   const [trackRef, setTrackRef] = useState('WB-YAO-88412');
   const [liveTrackedParcel, setLiveTrackedParcel] = useState<{
     waybill: string;
     status: string;
     destCity: string;
   } | null>(null);
-  const [ticketVerifyInput, setTicketVerifyInput] = useState('TRP-1042-CM');
+  const [ticketVerifyInput, setTicketVerifyInput] = useState(initialVerifyRef || 'TRP-1042-CM');
+  const [verifyDocTypeHint, setVerifyDocTypeHint] = useState(initialVerifyType || 'OFFICIAL_DOCUMENT');
   const [surfaceFeedback, setSurfaceFeedback] = useState<{ tone: 'info' | 'warning' | 'success'; text: string } | null>(null);
   const [supportMessage, setSupportMessage] = useState('');
+  const [profileName, setProfileName] = useState('Hervé Mballa');
+  const [profileEmail, setProfileEmail] = useState('herve.mballa@camtransport.cm');
+  const [profilePhone, setProfilePhone] = useState('+237 677 88 99 10');
 
-  React.useEffect(() => {
-    setSelectedRoute(pages[0]?.route || '/');
+  // Public portal seat booking popup state (with live session auto-save)
+  const [bookingTripId, setBookingTripId] = useState<string | null>(null);
+  const [bookingSeat, setBookingSeat] = useState('05B');
+  const [bookingPaxName, setBookingPaxName] = useState('');
+  const [bookingPaxPhone, setBookingPaxPhone] = useState('');
+
+  useEffect(() => {
+    if (initialVerifyRef) {
+      setTicketVerifyInput(initialVerifyRef);
+      setVerifyDocTypeHint(initialVerifyType || 'OFFICIAL_DOCUMENT');
+      navigateSurfaceRoute('/tickets/verify');
+    } else {
+      navigateSurfaceRoute(pages[0]?.route || '/');
+    }
     setSurfaceFeedback(null);
-  }, [mode, pages]);
+  }, [mode, pages, initialVerifyRef, initialVerifyType]);
 
   const filteredTrips = SYNTHETIC_TRIPS.filter((tr) => {
     const oOk = !originFilter || tr.originCity.toLowerCase().includes(originFilter.toLowerCase());
@@ -567,6 +710,9 @@ export const PublicWebAndCustomerSurface: React.FC<{
     (p) => p.waybill.toUpperCase() === trackRef.trim().toUpperCase()
   );
   const trackedParcel = liveTrackedParcel || syntheticTrackedParcel;
+  const activeTimeline = PARCEL_TIMELINES[trackRef.trim().toUpperCase()] || PARCEL_TIMELINES['WB-YAO-88412'];
+  const verifiedRecord = lookupVerificationRecord(ticketVerifyInput, verifyDocTypeHint);
+  const activeBookingTrip = SYNTHETIC_TRIPS.find((tItem) => tItem.id === bookingTripId) || null;
 
   const handleCheckoutTest = async (provider: string) => {
     const pspCode = provider === 'MTN MoMo' ? 'MOMO_MTN' : 'ORANGE_MONEY';
@@ -614,34 +760,151 @@ export const PublicWebAndCustomerSurface: React.FC<{
     });
   };
 
+  const tabIconForRoute = (r: string) => {
+    if (r.includes('branches')) return Building2;
+    if (r.includes('verify') || r.includes('tickets')) return ShieldCheck;
+    if (r.includes('checkout') || r.includes('payment')) return CreditCard;
+    if (r.includes('parcel') || r.includes('track')) return Package;
+    if (r.includes('pass')) return Award;
+    if (r.includes('support')) return Headphones;
+    return Bus;
+  };
+
   return (
     <div className="space-y-6 pb-16 md:pb-0">
-      <div className="erp-panel p-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h1 className="text-2xl font-bold text-[#172B3A]">
-            {mode === 'PUBLIC-WEB' ? 'CamTransport Interurbain' : 'My Travel Account & Passes'}
-          </h1>
-          <span className="text-sm text-[#465A69]">Official Operator Portal</span>
+      {/* Transport Portal Header & Trip Search Banner */}
+      <div className="erp-panel overflow-hidden">
+        <div className="bg-[#17446B] text-white p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <Bus className="w-8 h-8 text-white shrink-0" aria-hidden="true" />
+              <div>
+                <h1 className="text-2xl font-bold text-white">
+                  {mode === 'PUBLIC-WEB'
+                    ? (letterhead?.agencyName || 'CamTransport Interurbain')
+                    : 'My Travel Account & Passes'}
+                </h1>
+                <div className="text-xs text-[#D6DFE7]">
+                  VIP Express Coaches · Verified Parcel Network · Douala · Yaoundé · Bafoussam · Kribi · Garoua
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigateSurfaceRoute(mode === 'CUSTOMER-PWA' ? '/account/tickets/:id' : '/tickets/verify')}
+              className="px-3.5 py-2 min-h-[42px] bg-[#123653] hover:bg-[#0E2B42] text-white border border-white/25 rounded-[6px] text-xs font-semibold inline-flex items-center gap-2"
+            >
+              <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+              <span>Verify Ticket / Document QR</span>
+            </button>
+          </div>
+
+          {mode === 'PUBLIC-WEB' && (
+            <div className="bg-white text-[#172B3A] rounded-[8px] p-3.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 text-sm">
+              <div>
+                <label htmlFor="pub-origin" className="block text-xs font-bold text-[#465A69] mb-1">From Terminal</label>
+                <select
+                  id="pub-origin"
+                  aria-label="Filter origin city"
+                  value={originFilter}
+                  onChange={(e) => {
+                    setOriginFilter(e.target.value);
+                    navigateSurfaceRoute('/');
+                  }}
+                  className="erp-input w-full"
+                >
+                  <option value="">All Departure Cities</option>
+                  <option value="Yaoundé">Yaoundé Mvan</option>
+                  <option value="Douala">Douala Akwa</option>
+                  <option value="Bafoussam">Bafoussam Central</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="pub-dest" className="block text-xs font-bold text-[#465A69] mb-1">To Destination</label>
+                <select
+                  id="pub-dest"
+                  aria-label="Filter destination"
+                  value={destFilter}
+                  onChange={(e) => {
+                    setDestFilter(e.target.value);
+                    navigateSurfaceRoute('/');
+                  }}
+                  className="erp-input w-full"
+                >
+                  <option value="">All Destinations</option>
+                  <option value="Douala">Douala Akwa</option>
+                  <option value="Bafoussam">Bafoussam Central</option>
+                  <option value="Kribi">Kribi Coastal</option>
+                  <option value="Garoua">Garoua North</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="pub-date" className="block text-xs font-bold text-[#465A69] mb-1">Departure Date</label>
+                <input
+                  id="pub-date"
+                  type="date"
+                  value={travelDate}
+                  onChange={(e) => setTravelDate(e.target.value)}
+                  className="erp-input w-full tabular-nums"
+                />
+              </div>
+              <div>
+                <label htmlFor="pub-pax" className="block text-xs font-bold text-[#465A69] mb-1">Passengers</label>
+                <select
+                  id="pub-pax"
+                  value={passengerCount}
+                  onChange={(e) => setPassengerCount(e.target.value)}
+                  className="erp-input w-full"
+                >
+                  <option value="1">1 Passenger</option>
+                  <option value="2">2 Passengers</option>
+                  <option value="3">3 Passengers</option>
+                  <option value="4">4 Passengers</option>
+                </select>
+              </div>
+              <div className="flex items-end">
+                <button
+                  type="button"
+                  onClick={() => navigateSurfaceRoute('/')}
+                  className="erp-btn-primary w-full inline-flex items-center justify-center gap-2"
+                >
+                  <Search className="w-4 h-4" aria-hidden="true" />
+                  <span>Find Coaches</span>
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
-        <div className="flex flex-wrap gap-2 pt-3 border-t border-[#EDF2F6]" role="tablist">
-          {pages.map((pg) => (
-            <button
-              key={pg.route}
-              type="button"
-              role="tab"
-              aria-selected={selectedRoute === pg.route}
-              onClick={() => {
-                setSelectedRoute(pg.route);
-                setSurfaceFeedback(null);
-              }}
-              className={`px-3.5 py-2 min-h-[42px] border rounded-[6px] text-sm font-semibold ${
-                selectedRoute === pg.route ? 'bg-[#17446B] text-white border-[#17446B]' : 'bg-white text-[#172B3A] border-[#D6DFE7] hover:bg-[#EDF2F6]'
-              }`}
-            >
-              {pg.title}
-            </button>
-          ))}
+        <div
+          className={`flex flex-wrap gap-2 p-4 bg-white border-t border-[#EDF2F6] ${
+            mode === 'CUSTOMER-PWA' ? 'lg:hidden' : ''
+          }`}
+          role="tablist"
+        >
+          {pages.slice(0, 7).map((pg) => {
+            const TabIcon = tabIconForRoute(pg.route);
+            return (
+              <button
+                key={pg.route}
+                type="button"
+                role="tab"
+                aria-selected={selectedRoute === pg.route}
+                onClick={() => {
+                  navigateSurfaceRoute(pg.route);
+                  setSurfaceFeedback(null);
+                }}
+                className={`px-3.5 py-2 min-h-[42px] border rounded-[6px] text-sm font-semibold inline-flex items-center gap-2 ${
+                  selectedRoute === pg.route
+                    ? 'bg-[#17446B] text-white border-[#17446B]'
+                    : 'bg-white text-[#172B3A] border-[#D6DFE7] hover:bg-[#EDF2F6]'
+                }`}
+              >
+                <TabIcon className="w-4 h-4" aria-hidden="true" />
+                <span>{pg.title}</span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -659,8 +922,11 @@ export const PublicWebAndCustomerSurface: React.FC<{
           <h2 className="text-lg font-bold text-[#172B3A]">Terminals & Branches Directory</h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
             {SYNTHETIC_BRANCHES.map((b) => (
-              <div key={b.id} className="erp-panel-muted p-4 space-y-1">
-                <div className="font-bold text-[#172B3A]">{b.name}</div>
+              <div key={b.id} className="erp-panel-muted p-4 space-y-1.5">
+                <div className="font-bold text-[#172B3A] inline-flex items-center gap-1.5">
+                  <MapPin className="w-4 h-4 text-[#17446B]" aria-hidden="true" />
+                  <span>{b.name}</span>
+                </div>
                 <div className="tabular-nums text-[#465A69]">{b.city} · {b.hours}</div>
                 <div className="text-[#176448] font-semibold">{b.activeCounters} active counters</div>
               </div>
@@ -668,53 +934,294 @@ export const PublicWebAndCustomerSurface: React.FC<{
           </div>
         </div>
       ) : selectedRoute === '/tickets/verify' || selectedRoute === '/account/tickets/:id' ? (
-        <div className="erp-panel p-5 space-y-3 text-sm max-w-xl">
-          <h2 className="text-lg font-bold text-[#172B3A]">Verify Boarding Ticket</h2>
-          <div className="flex gap-2">
+        <div className="erp-panel p-6 space-y-5 max-w-4xl">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-bold text-[#172B3A] inline-flex items-center gap-2">
+                <ShieldCheck className="w-6 h-6 text-[#176448]" aria-hidden="true" />
+                <span>Official QR Document & Ticket Verification Registry</span>
+              </h2>
+              <p className="text-xs text-[#465A69] mt-1">
+                Verify authenticity of boarding tickets, parcel waybills, quotations, proforma invoices, purchase orders, contracts, and payslips.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigateSurfaceRoute(mode === 'CUSTOMER-PWA' ? '/account' : '/')}
+              className="erp-btn-secondary text-xs inline-flex items-center gap-1.5"
+            >
+              <Bus className="w-4 h-4" aria-hidden="true" />
+              <span>{mode === 'CUSTOMER-PWA' ? 'Back to Account Home' : 'Back to Departures'}</span>
+            </button>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
             <input
               type="text"
               value={ticketVerifyInput}
               onChange={(e) => setTicketVerifyInput(e.target.value)}
-              className="erp-input flex-1 tabular-nums"
-              aria-label="Ticket PNR or QR token"
+              className="erp-input flex-1 min-w-[220px] tabular-nums"
+              aria-label="Document or Ticket QR Reference"
+              placeholder="Enter Ref (e.g. TRP-1042-CM, WB-YAO-88412, QUO-2026-1190)..."
             />
             <button
               type="button"
               onClick={() =>
                 setSurfaceFeedback({
                   tone: 'success',
-                  text: `Ticket ${ticketVerifyInput} verified for boarding.`,
+                  text: `Verified record ${verifiedRecord.ref} (${verifiedRecord.status}).`,
                 })
               }
-              className="erp-btn-primary"
+              className="erp-btn-primary inline-flex items-center gap-2"
             >
-              Verify Ticket
+              <Search className="w-4 h-4" aria-hidden="true" />
+              <span>Verify Record</span>
             </button>
+          </div>
+
+          {letterhead && (
+            <div className="border-2 border-[#D6DFE7] rounded-[8px] p-5 bg-white space-y-4">
+              <OfficialLetterheadBanner
+                config={letterhead}
+                docRef={verifiedRecord.ref}
+                docType={verifiedRecord.docType}
+                docTitle="Verification Certificate"
+              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm bg-[#F6F8FA] p-4 rounded-[6px] border border-[#D6DFE7]">
+                <div><span className="text-xs text-[#465A69] block">Document Title</span><strong>{verifiedRecord.title}</strong></div>
+                <div><span className="text-xs text-[#465A69] block">Registry Status</span><StatusLabel tone="success" label={verifiedRecord.status} /></div>
+                <div><span className="text-xs text-[#465A69] block">Issuing Branch</span><strong>{verifiedRecord.branch}</strong></div>
+                <div><span className="text-xs text-[#465A69] block">Issued Timestamp</span><strong className="tabular-nums">{verifiedRecord.issuedAt}</strong></div>
+                <div className="sm:col-span-2"><span className="text-xs text-[#465A69] block">Verified Summary</span><strong>{verifiedRecord.summary}</strong></div>
+                {verifiedRecord.amountLabel && (
+                  <div><span className="text-xs text-[#465A69] block">Verified Amount</span><strong className="tabular-nums text-[#17446B]">{verifiedRecord.amountLabel}</strong></div>
+                )}
+              </div>
+              <OfficialStampAndSignatureBlock config={letterhead} />
+            </div>
+          )}
+        </div>
+      ) : selectedRoute === '/account/bookings' ? (
+        <div className="erp-panel p-5 space-y-4 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-lg font-bold text-[#172B3A] inline-flex items-center gap-2">
+              <Ticket className="w-5 h-5 text-[#17446B]" aria-hidden="true" />
+              <span>My Travel Bookings & Tickets</span>
+            </h2>
+            <button
+              type="button"
+              onClick={() => navigateSurfaceRoute('/account')}
+              className="erp-btn-primary text-xs inline-flex items-center gap-1.5"
+            >
+              <Bus className="w-4 h-4" aria-hidden="true" />
+              <span>Book New Trip</span>
+            </button>
+          </div>
+          <div className="overflow-x-auto border border-[#D6DFE7] rounded-[8px]">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-[#EDF2F6] text-[#465A69]">
+                <tr>
+                  <th className="p-3.5 font-semibold">PNR</th>
+                  <th className="p-3.5 font-semibold">Corridor</th>
+                  <th className="p-3.5 font-semibold">Departure</th>
+                  <th className="p-3.5 font-semibold">Seat</th>
+                  <th className="p-3.5 font-semibold text-right">Amount</th>
+                  <th className="p-3.5 font-semibold">Status</th>
+                  <th className="p-3.5 font-semibold">Digital Ticket</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EDF2F6] bg-white">
+                <tr>
+                  <td className="p-3.5 tabular-nums font-bold">TRP-1042-CM</td>
+                  <td className="p-3.5">Yaoundé Mvan → Douala Akwa</td>
+                  <td className="p-3.5 tabular-nums">03 Dec 2026, 08:00</td>
+                  <td className="p-3.5 tabular-nums font-bold">05B</td>
+                  <td className="p-3.5 text-right tabular-nums">7 500 XAF</td>
+                  <td className="p-3.5"><StatusLabel tone="success" label="Confirmed" /></td>
+                  <td className="p-3.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTicketVerifyInput('TRP-1042-CM');
+                        navigateSurfaceRoute('/account/tickets/:id');
+                      }}
+                      className="erp-btn-secondary min-h-[38px] px-3 py-1 text-xs inline-flex items-center gap-1.5"
+                    >
+                      <QrCode className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Show QR Ticket</span>
+                    </button>
+                  </td>
+                </tr>
+                <tr>
+                  <td className="p-3.5 tabular-nums font-bold">POS-8821-CM</td>
+                  <td className="p-3.5">Douala Akwa → Yaoundé Mvan</td>
+                  <td className="p-3.5 tabular-nums">28 Nov 2026, 14:30</td>
+                  <td className="p-3.5 tabular-nums font-bold">02A</td>
+                  <td className="p-3.5 text-right tabular-nums">7 500 XAF</td>
+                  <td className="p-3.5"><StatusLabel tone="neutral" label="Completed" /></td>
+                  <td className="p-3.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTicketVerifyInput('POS-8821-CM');
+                        navigateSurfaceRoute('/account/tickets/:id');
+                      }}
+                      className="erp-btn-secondary min-h-[38px] px-3 py-1 text-xs inline-flex items-center gap-1.5"
+                    >
+                      <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Receipt</span>
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : selectedRoute === '/account/parcels' ? (
+        <div className="erp-panel p-5 space-y-4 text-sm">
+          <h2 className="text-lg font-bold text-[#172B3A] inline-flex items-center gap-2">
+            <Package className="w-5 h-5 text-[#17446B]" aria-hidden="true" />
+            <span>My Sent & Received Parcels</span>
+          </h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {SYNTHETIC_PARCELS.map((p) => (
+              <div key={p.waybill} className="erp-panel-muted p-4 space-y-2 flex items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="font-bold tabular-nums text-[#172B3A]">{p.waybill}</div>
+                  <div className="text-xs text-[#465A69]">{p.originBranchId} → {p.destCity} ({p.weightKg} kg)</div>
+                  <div><StatusLabel tone="info" label={p.status.replace(/_/g, ' ')} /></div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTrackRef(p.waybill);
+                      navigateSurfaceRoute('/account');
+                    }}
+                    className="text-xs font-semibold text-[#17446B] underline inline-flex items-center gap-1 pt-1"
+                  >
+                    <Search className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>View Live Timeline</span>
+                  </button>
+                </div>
+                <QrCodeDisplay
+                  docRef={p.waybill}
+                  docType="PARCEL_WAYBILL"
+                  size={72}
+                  showVerifyLink={true}
+                  onOpenVerify={(ref, tp) => {
+                    setTicketVerifyInput(ref);
+                    setVerifyDocTypeHint(tp);
+                    navigateSurfaceRoute('/account/tickets/:id');
+                  }}
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : selectedRoute === '/account/rewards' ? (
+        <div className="erp-panel p-5 space-y-4 text-sm max-w-2xl">
+          <h2 className="text-lg font-bold text-[#172B3A] inline-flex items-center gap-2">
+            <Award className="w-5 h-5 text-[#7A4600]" aria-hidden="true" />
+            <span>Loyalty Points & Travel Rewards</span>
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 erp-panel-muted p-4">
+            <div><span className="text-xs text-[#465A69] block">Available Points</span><strong className="text-lg tabular-nums text-[#17446B]">1,450 pts</strong></div>
+            <div><span className="text-xs text-[#465A69] block">Membership Tier</span><strong>Gold Traveler</strong></div>
+            <div><span className="text-xs text-[#465A69] block">Next Reward</span><strong>VIP Upgrade (1,500 pts)</strong></div>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              setSurfaceFeedback({
+                tone: 'success',
+                text: 'Loyalty pass points applied to your next Yaoundé–Douala VIP trip.',
+              })
+            }
+            className="erp-btn-primary inline-flex items-center gap-2"
+          >
+            <Award className="w-4 h-4" aria-hidden="true" />
+            <span>Redeem Points for Voucher</span>
+          </button>
+        </div>
+      ) : selectedRoute === '/account/profile' ? (
+        <div className="erp-panel p-5 space-y-4 text-sm max-w-2xl">
+          <h2 className="text-lg font-bold text-[#172B3A] inline-flex items-center gap-2">
+            <UserCheck className="w-5 h-5 text-[#17446B]" aria-hidden="true" />
+            <span>Profile & Privacy Preferences</span>
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="cli-prof-name" className="block font-semibold mb-1">Full Name</label>
+              <input id="cli-prof-name" type="text" value={profileName} onChange={(e) => setProfileName(e.target.value)} className="erp-input w-full" />
+            </div>
+            <div>
+              <label htmlFor="cli-prof-phone" className="block font-semibold mb-1">Verified Mobile</label>
+              <input id="cli-prof-phone" type="tel" value={profilePhone} onChange={(e) => setProfilePhone(e.target.value)} className="erp-input w-full tabular-nums" />
+            </div>
+            <div className="sm:col-span-2">
+              <label htmlFor="cli-prof-email" className="block font-semibold mb-1">Email Address</label>
+              <input id="cli-prof-email" type="email" value={profileEmail} onChange={(e) => setProfileEmail(e.target.value)} className="erp-input w-full" />
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              setSurfaceFeedback({
+                tone: 'success',
+                text: 'Client profile and notification preferences updated.',
+              })
+            }
+            className="erp-btn-primary inline-flex items-center gap-2"
+          >
+            <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+            <span>Save Profile Settings</span>
+          </button>
+        </div>
+      ) : selectedRoute === '/account/notifications' ? (
+        <div className="erp-panel p-5 space-y-3 text-sm max-w-2xl">
+          <h2 className="text-lg font-bold text-[#172B3A] inline-flex items-center gap-2">
+            <Bell className="w-5 h-5 text-[#17446B]" aria-hidden="true" />
+            <span>Trip & Parcel Notifications</span>
+          </h2>
+          <div className="space-y-2">
+            <div className="erp-panel-muted p-3.5">
+              <div className="font-bold text-[#172B3A]">Gate Boarding Open — CM-104-VIP</div>
+              <div className="text-xs text-[#465A69]">Coach CE-482-KT departs Yaoundé Mvan Platform 2 at 08:00. Present QR ticket TRP-1042-CM.</div>
+            </div>
+            <div className="erp-panel-muted p-3.5">
+              <div className="font-bold text-[#172B3A]">Parcel WB-YAO-88412 Passed Édéa Checkpoint</div>
+              <div className="text-xs text-[#465A69]">Estimated arrival at Douala Akwa Hub today at 12:15.</div>
+            </div>
           </div>
         </div>
       ) : selectedRoute === '/checkout' || selectedRoute === '/payment/status/:reference' || selectedRoute === '/travel/:tripId/seats' ? (
         <div className="erp-panel p-5 space-y-4 text-sm max-w-2xl">
           <h2 className="text-lg font-bold text-[#172B3A]">Checkout & Mobile Money Payment</h2>
           <p className="text-[#465A69]">
-            Select MTN MoMo or Orange Money to initiate mobile payment confirmation for your seat reservation.
+            Select MTN MoMo or Orange Money to initiate mobile payment confirmation for seat{' '}
+            <strong className="tabular-nums">{bookingSeat}</strong> ({bookingPaxName || 'Guest Passenger'}).
           </p>
           <div className="flex flex-wrap gap-3">
-            <button type="button" onClick={() => void handleCheckoutTest('MTN MoMo')} className="erp-btn-primary">
-              Pay with MTN MoMo
+            <button type="button" onClick={() => void handleCheckoutTest('MTN MoMo')} className="erp-btn-primary inline-flex items-center gap-2">
+              <Smartphone className="w-4 h-4" aria-hidden="true" />
+              <span>Pay with MTN MoMo</span>
             </button>
-            <button type="button" onClick={() => void handleCheckoutTest('Orange Money')} className="erp-btn-secondary">
-              Pay with Orange Money
+            <button type="button" onClick={() => void handleCheckoutTest('Orange Money')} className="erp-btn-secondary inline-flex items-center gap-2">
+              <Smartphone className="w-4 h-4" aria-hidden="true" />
+              <span>Pay with Orange Money</span>
             </button>
           </div>
         </div>
       ) : selectedRoute === '/account/pass' ? (
         <div className="erp-panel p-5 space-y-3 text-sm max-w-xl">
           <h2 className="text-lg font-bold text-[#172B3A]">Digital Travel Pass</h2>
-          <div className="erp-panel-muted p-4 space-y-2">
-            <div className="flex justify-between"><span>Status</span><strong>Active Member</strong></div>
-            <div className="flex justify-between"><span>Pass ID</span><strong className="tabular-nums">PASS-CM-2026-0419</strong></div>
-            <div className="flex justify-between"><span>Remaining Trips</span><strong className="tabular-nums">8 Trips</strong></div>
-            <div className="flex justify-between"><span>Estimated CO2 Saved</span><strong className="tabular-nums">18.4 kgCO2e</strong></div>
+          <div className="erp-panel-muted p-4 flex items-center justify-between gap-4">
+            <div className="space-y-1.5 flex-1">
+              <div className="flex justify-between"><span>Status</span><strong>Active Member</strong></div>
+              <div className="flex justify-between"><span>Pass ID</span><strong className="tabular-nums">PASS-CM-2026-0419</strong></div>
+              <div className="flex justify-between"><span>Remaining Trips</span><strong className="tabular-nums">8 Trips</strong></div>
+              <div className="flex justify-between"><span>Estimated CO2 Saved</span><strong className="tabular-nums">18.4 kgCO2e</strong></div>
+            </div>
+            <QrCodeDisplay docRef="PASS-CM-2026-0419" docType="TRAVEL_PASS" size={82} />
           </div>
         </div>
       ) : selectedRoute === '/account/support' || selectedRoute === '/support' ? (
@@ -757,63 +1264,83 @@ export const PublicWebAndCustomerSurface: React.FC<{
               setSurfaceFeedback({ tone: 'success', text: 'Your support inquiry has been received by our customer care team.' });
               setSupportMessage('');
             }}
-            className="erp-btn-primary"
+            className="erp-btn-primary inline-flex items-center gap-2"
           >
-            Submit Inquiry
+            <Headphones className="w-4 h-4" aria-hidden="true" />
+            <span>Submit Inquiry</span>
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="erp-panel p-5 space-y-4">
-            <h2 className="text-lg font-bold text-[#172B3A]">Scheduled Departures</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-sm">
-              <input
-                type="text"
-                value={originFilter}
-                onChange={(e) => setOriginFilter(e.target.value)}
-                placeholder="Origin city..."
-                aria-label="Filter origin city"
-                className="erp-input"
-              />
-              <input
-                type="text"
-                value={destFilter}
-                onChange={(e) => setDestFilter(e.target.value)}
-                placeholder="Destination city..."
-                aria-label="Filter destination"
-                className="erp-input"
-              />
-            </div>
-            <div className="divide-y divide-[#EDF2F6]">
-              {filteredTrips.map((tr) => (
-                <div key={tr.id} className="py-3.5 flex items-center justify-between gap-3 text-sm">
-                  <div>
-                    <div className="font-bold text-[#172B3A]">{tr.originCity} → {tr.destCity}</div>
-                    <div className="text-[#465A69] tabular-nums text-xs">
-                      {formatDoualaDateTime(tr.departureIso, locale)} · {tr.totalSeats - tr.occupiedSeats.length} seats available
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <span className="tabular-nums font-bold text-[#17446B]">{formatXaf(tr.fareXaf, locale)}</span>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedRoute(mode === 'PUBLIC-WEB' ? '/checkout' : '/account/tickets/:id')}
-                      className="erp-btn-secondary py-2 min-h-[40px]"
-                    >
-                      Book
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left 7 columns: Authentic Scheduled Departures */}
+          <div className="lg:col-span-7 space-y-4">
+            <div className="erp-panel p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg font-bold text-[#172B3A]">Scheduled Interurban Departures</h2>
+                <span className="text-xs text-[#465A69] tabular-nums">{filteredTrips.length} coaches departing</span>
+              </div>
 
-            <div className="pt-2 border-t border-[#EDF2F6] text-xs text-[#465A69]">
-              Corridors: {SYNTHETIC_CORRIDORS.map((c) => `${c.origin} → ${c.destination}`).join(' · ')}
+              <div className="space-y-3">
+                {filteredTrips.map((tr) => {
+                  const seatsLeft = tr.totalSeats - tr.occupiedSeats.length;
+                  return (
+                    <div key={tr.id} className="border border-[#D6DFE7] rounded-[8px] p-4 bg-white space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="space-y-0.5">
+                          <div className="text-base font-bold text-[#172B3A] inline-flex items-center gap-2">
+                            <span>{tr.originCity}</span>
+                            <ArrowRight className="w-4 h-4 text-[#17446B]" aria-hidden="true" />
+                            <span>{tr.destCity}</span>
+                          </div>
+                          <div className="text-xs text-[#465A69] flex flex-wrap items-center gap-3 tabular-nums">
+                            <span className="inline-flex items-center gap-1">
+                              <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                              {formatDoualaDateTime(tr.departureIso, locale)}
+                            </span>
+                            <span>{tr.tripCode}</span>
+                            <span>{tr.distanceKm} km</span>
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <div className="text-lg font-bold text-[#17446B] tabular-nums">
+                            {formatXaf(tr.fareXaf, locale)}
+                          </div>
+                          <div className="text-xs text-[#176448] font-semibold tabular-nums">
+                            {seatsLeft} seats left
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="pt-2 border-t border-[#EDF2F6] flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="text-[#465A69]">
+                          Coach {tr.vehiclePlate} · Climatisation · USB · Luggage Included
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setBookingTripId(tr.id)}
+                          className="erp-btn-primary min-h-[40px] py-1.5 px-4 text-xs inline-flex items-center gap-1.5"
+                        >
+                          <Armchair className="w-4 h-4" aria-hidden="true" />
+                          <span>Select Seat & Book</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="pt-2 border-t border-[#EDF2F6] text-xs text-[#465A69]">
+                National Network: {SYNTHETIC_CORRIDORS.map((c) => `${c.origin} → ${c.destination}`).join(' · ')}
+              </div>
             </div>
           </div>
 
-          <div className="erp-panel p-5 space-y-4">
-            <h2 className="text-lg font-bold text-[#172B3A]">Track a Parcel</h2>
+          {/* Right 5 columns: Live Parcel Custody Milestone Stepper & QR Tracking */}
+          <div className="lg:col-span-5 erp-panel p-5 space-y-4">
+            <h2 className="text-lg font-bold text-[#172B3A] inline-flex items-center gap-2">
+              <Package className="w-5 h-5 text-[#17446B]" aria-hidden="true" />
+              <span>Track a Parcel (Waybill Custody)</span>
+            </h2>
             <div className="flex gap-2">
               <input
                 type="text"
@@ -843,21 +1370,59 @@ export const PublicWebAndCustomerSurface: React.FC<{
                   setLiveTrackedParcel(null);
                   setSurfaceFeedback({
                     tone: 'info',
-                    text: `Showing public tracking status for ${trackRef}.`,
+                    text: `Showing live custody status for ${trackRef}.`,
                   });
                 }}
                 className="erp-btn-secondary inline-flex items-center gap-1.5"
               >
-                <Search className="w-4 h-4" />
+                <Search className="w-4 h-4" aria-hidden="true" />
                 <span>Track</span>
               </button>
             </div>
+
             {trackedParcel ? (
-              <div className="erp-panel-muted p-4 text-sm space-y-2">
-                <div className="flex justify-between"><span>Waybill</span><strong className="tabular-nums">{trackedParcel.waybill}</strong></div>
-                <div className="flex justify-between"><span>Status</span><StatusLabel tone="info" label={trackedParcel.status.replace(/_/g, ' ')} /></div>
-                <div className="flex justify-between"><span>Destination</span><span>{trackedParcel.destCity}</span></div>
-                <div className="flex justify-between"><span>Contact Details</span><span className="text-[#7A4600] font-semibold">Protected</span></div>
+              <div className="space-y-4">
+                <div className="erp-panel-muted p-4 text-sm flex items-start justify-between gap-3">
+                  <div className="space-y-1.5 flex-1">
+                    <div className="flex justify-between"><span>Waybill</span><strong className="tabular-nums">{trackedParcel.waybill}</strong></div>
+                    <div className="flex justify-between"><span>Status</span><StatusLabel tone="info" label={trackedParcel.status.replace(/_/g, ' ')} /></div>
+                    <div className="flex justify-between"><span>Destination</span><strong>{trackedParcel.destCity}</strong></div>
+                    <div className="flex justify-between"><span>Contact Details</span><span className="text-[#7A4600] font-semibold">Protected</span></div>
+                  </div>
+                  <QrCodeDisplay
+                    docRef={trackedParcel.waybill}
+                    docType="PARCEL_WAYBILL"
+                    size={76}
+                    showVerifyLink={true}
+                    onOpenVerify={(ref, tp) => {
+                      setTicketVerifyInput(ref);
+                      setVerifyDocTypeHint(tp);
+                      navigateSurfaceRoute(mode === 'CUSTOMER-PWA' ? '/account/tickets/:id' : '/tickets/verify');
+                    }}
+                  />
+                </div>
+
+                <div className="border border-[#D6DFE7] rounded-[8px] p-4 bg-white space-y-3">
+                  <div className="text-xs font-bold uppercase text-[#465A69]">Live Chain-of-Custody Timeline</div>
+                  <ol className="space-y-2.5">
+                    {activeTimeline.map((st, idx) => (
+                      <li key={idx} className="flex items-start gap-2.5 text-xs">
+                        <span
+                          className={`w-2.5 h-2.5 rounded-full mt-1 shrink-0 ${
+                            st.done ? 'bg-[#176448]' : 'bg-[#D6DFE7]'
+                          }`}
+                        />
+                        <div className="flex-1 flex justify-between gap-2">
+                          <div>
+                            <div className={`font-semibold ${st.done ? 'text-[#172B3A]' : 'text-[#465A69]'}`}>{st.step}</div>
+                            <div className="text-[#465A69]">{st.location}</div>
+                          </div>
+                          <span className="tabular-nums text-[#465A69] shrink-0">{st.timestamp}</span>
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
               </div>
             ) : (
               <div className="text-sm text-[#465A69]">Enter a valid waybill reference (e.g. WB-YAO-88412).</div>
@@ -866,27 +1431,82 @@ export const PublicWebAndCustomerSurface: React.FC<{
         </div>
       )}
 
+      {/* Interactive Seat Selection Popup Modal */}
+      <QuickPopupModal
+        open={Boolean(activeBookingTrip)}
+        title={activeBookingTrip ? `Select Seat — ${activeBookingTrip.originCity} → ${activeBookingTrip.destCity}` : ''}
+        locale={locale}
+        autoSaveLabel={bookingPaxName ? 'Auto-saved' : undefined}
+        onClose={() => setBookingTripId(null)}
+        onSubmit={() => {
+          navigateSurfaceRoute('/checkout');
+          setSurfaceFeedback({
+            tone: 'info',
+            text: `Seat ${bookingSeat} reserved. Complete payment below.`,
+          });
+        }}
+        submitLabel="Proceed to Mobile Checkout"
+      >
+        {activeBookingTrip && (
+          <div className="space-y-4 text-sm">
+            <SeatMapAndList
+              totalSeats={activeBookingTrip.totalSeats}
+              occupiedSeats={activeBookingTrip.occupiedSeats}
+              heldSeats={activeBookingTrip.heldSeats}
+              blockedSeats={activeBookingTrip.blockedSeats}
+              selectedSeat={bookingSeat}
+              onSelectSeat={setBookingSeat}
+            />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[#EDF2F6]">
+              <div>
+                <label htmlFor="pub-book-name" className="block font-semibold mb-1">Passenger Name</label>
+                <input
+                  id="pub-book-name"
+                  type="text"
+                  value={bookingPaxName}
+                  onChange={(e) => setBookingPaxName(e.target.value)}
+                  placeholder="Enter full name..."
+                  className="erp-input w-full"
+                />
+              </div>
+              <div>
+                <label htmlFor="pub-book-phone" className="block font-semibold mb-1">Mobile Money Number</label>
+                <input
+                  id="pub-book-phone"
+                  type="tel"
+                  value={bookingPaxPhone}
+                  onChange={(e) => setBookingPaxPhone(e.target.value)}
+                  placeholder="+237 6..."
+                  className="erp-input w-full tabular-nums"
+                />
+              </div>
+            </div>
+          </div>
+        )}
+      </QuickPopupModal>
+
       {mode === 'CUSTOMER-PWA' && (
         <nav
           aria-label="Customer mobile tabs"
           className="fixed bottom-0 inset-x-0 bg-white border-t border-[#D6DFE7] flex justify-around py-2 px-2 text-sm font-semibold md:hidden z-40"
         >
           {[
-            { label: 'Home', route: '/account' },
-            { label: 'Tickets', route: '/account/tickets/:id' },
-            { label: 'Parcels', route: '/account/parcels' },
-            { label: 'Pass', route: '/account/pass' },
-            { label: 'Help', route: '/account/support' },
-          ].map((tb) => (
+            { label: 'Home', route: '/account', Icon: Home },
+            { label: 'Tickets', route: '/account/tickets/:id', Icon: Ticket },
+            { label: 'Parcels', route: '/account/parcels', Icon: Package },
+            { label: 'Pass', route: '/account/pass', Icon: Award },
+            { label: 'Help', route: '/account/support', Icon: Headphones },
+          ].map(({ label, route, Icon }) => (
             <button
-              key={tb.route}
+              key={route}
               type="button"
-              onClick={() => setSelectedRoute(tb.route)}
-              className={`px-3 py-1.5 rounded-[4px] min-h-[40px] ${
-                selectedRoute === tb.route ? 'bg-[#17446B] text-white' : 'text-[#172B3A]'
+              onClick={() => navigateSurfaceRoute(route)}
+              className={`px-3 py-1.5 rounded-[4px] min-h-[40px] inline-flex flex-col items-center gap-0.5 text-xs ${
+                selectedRoute === route ? 'bg-[#17446B] text-white' : 'text-[#172B3A]'
               }`}
             >
-              {tb.label}
+              <Icon className="w-4 h-4" aria-hidden="true" />
+              <span>{label}</span>
             </button>
           ))}
         </nav>
@@ -900,12 +1520,23 @@ export const FieldRoleSurface: React.FC<{
   locale: LocaleCode;
   roleCode: string;
   backendStatus?: BackendConnectionStatus;
+  onOpenDocument?: (doc: DocumentTemplatePayload) => void;
   onRecordAudit: AuditRecorder;
-}> = ({ surface, locale, roleCode, backendStatus = 'UNAVAILABLE_IN_PREVIEW', onRecordAudit }) => {
+}> = ({
+  surface,
+  locale,
+  roleCode,
+  backendStatus = 'UNAVAILABLE_IN_PREVIEW',
+  onOpenDocument,
+  onRecordAudit,
+}) => {
   const [scanInput, setScanInput] = useState('WB-YAO-88412');
   const [parcelStatus, setParcelStatus] = useState<'WAREHOUSE_STAGED' | 'IN_TRANSIT' | 'READY_FOR_PICKUP' | 'DELIVERED'>('IN_TRANSIT');
   const [leaveDays, setLeaveDays] = useState('3');
   const [confirmBanner, setConfirmBanner] = useState<{ tone: 'success' | 'danger'; text: string } | null>(null);
+
+  const essEmployee = SYNTHETIC_EMPLOYEES[0];
+  const essDetail = EMPLOYEE_360_MAP[essEmployee.code];
 
   return (
     <div className="space-y-6">
@@ -985,9 +1616,13 @@ export const FieldRoleSurface: React.FC<{
                       text: `Boarding manifest confirmed for ${tr.tripCode} (${tr.occupiedSeats.length} passengers).`,
                     });
                   }}
-                  className={tr.safetyCleared ? 'erp-btn-primary' : 'erp-btn-danger inline-flex items-center gap-1.5'}
+                  className={`${tr.safetyCleared ? 'erp-btn-primary' : 'erp-btn-danger'} inline-flex items-center gap-1.5`}
                 >
-                  {!tr.safetyCleared && <ShieldAlert className="w-4 h-4" />}
+                  {tr.safetyCleared ? (
+                    <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                  ) : (
+                    <ShieldAlert className="w-4 h-4" aria-hidden="true" />
+                  )}
                   <span>{tr.safetyCleared ? 'Confirm Manifest' : 'Safety Hold'}</span>
                 </button>
               </div>
@@ -1037,7 +1672,7 @@ export const FieldRoleSurface: React.FC<{
                 }}
                 className="erp-btn-primary inline-flex items-center gap-1.5"
               >
-                <CheckCircle2 className="w-4 h-4" />
+                <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
                 <span>Verify Scan</span>
               </button>
             </div>
@@ -1100,9 +1735,10 @@ export const FieldRoleSurface: React.FC<{
                 text: `Waybill ${scanInput} updated to ${parcelStatus.replace(/_/g, ' ')}.`,
               });
             }}
-            className="erp-btn-primary"
+            className="erp-btn-primary inline-flex items-center gap-2"
           >
-            Update Parcel Status
+            <Package className="w-4 h-4" aria-hidden="true" />
+            <span>Update Parcel Status</span>
           </button>
         </div>
       )}
@@ -1146,22 +1782,51 @@ export const FieldRoleSurface: React.FC<{
                 text: 'Work order submitted to Safety Officer for roadworthiness sign-off.',
               });
             }}
-            className="erp-btn-primary"
+            className="erp-btn-primary inline-flex items-center gap-2"
           >
-            Submit for Safety Release
+            <Wrench className="w-4 h-4" aria-hidden="true" />
+            <span>Submit for Safety Release</span>
           </button>
         </div>
       )}
 
       {surface === 'EMPLOYEE-SELF-SERVICE' && (
-        <div className="erp-panel p-5 space-y-4 text-sm max-w-2xl">
-          <h2 className="text-base font-bold text-[#172B3A]">
-            My Profile & Leave Request
-          </h2>
+        <div className="erp-panel p-5 space-y-5 text-sm max-w-3xl">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-base font-bold text-[#172B3A]">
+              My 360° Employee Profile & Leave Request
+            </h2>
+            {onOpenDocument && (
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenDocument({
+                      kind: 'PAYSLIP',
+                      docRef: `PAY-${essEmployee.code}-202611`,
+                      recipientTitle: essEmployee.fullName.replace(' (DEMO)', ''),
+                      recipientSubtitle: `${essEmployee.roleTitle} · CNPS ${essDetail?.cnpsNumber || ''}`,
+                      subjectLine: 'Certified Monthly Payslip — November 2026',
+                      issueDate: '2026-11-30',
+                      validUntilOrPeriod: 'November 2026',
+                      lineItems: [
+                        { description: 'Monthly Base Salary', qty: 1, unitPriceXaf: essEmployee.baseSalaryXaf, totalXaf: essEmployee.baseSalaryXaf },
+                        { description: 'Operational Allowance', qty: 1, unitPriceXaf: essDetail?.allowancesXaf || 35000, totalXaf: essDetail?.allowancesXaf || 35000 },
+                      ],
+                    })
+                  }
+                  className="erp-btn-secondary min-h-[38px] px-3 py-1.5 text-xs inline-flex items-center gap-1.5"
+                >
+                  <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Preview My Payslip</span>
+                </button>
+              </div>
+            )}
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 erp-panel-muted p-4">
-            <div><span className="text-[#465A69]">Employee:</span> <strong>{SYNTHETIC_EMPLOYEES[0].fullName}</strong></div>
-            <div><span className="text-[#465A69]">Base Pay:</span> <strong className="tabular-nums">{formatXaf(SYNTHETIC_EMPLOYEES[0].baseSalaryXaf, locale)}</strong></div>
-            <div><span className="text-[#465A69]">Leave Balance:</span> <strong className="tabular-nums">14 Days</strong></div>
+            <div><span className="text-[#465A69]">Employee:</span> <strong>{essEmployee.fullName.replace(' (DEMO)', '')}</strong></div>
+            <div><span className="text-[#465A69]">Base Pay:</span> <strong className="tabular-nums">{formatXaf(essEmployee.baseSalaryXaf, locale)}</strong></div>
+            <div><span className="text-[#465A69]">Leave Balance:</span> <strong className="tabular-nums">{essDetail?.leaveBalanceDays ?? 14} Days</strong></div>
           </div>
           <div className="flex flex-wrap items-end gap-3">
             <div>
@@ -1207,9 +1872,10 @@ export const FieldRoleSurface: React.FC<{
                   text: `Submitted ${leaveDays}-day leave request to HR Manager.`,
                 });
               }}
-              className="erp-btn-primary"
+              className="erp-btn-primary inline-flex items-center gap-2"
             >
-              Submit Leave Request
+              <CalendarPlus className="w-4 h-4" aria-hidden="true" />
+              <span>Submit Leave Request</span>
             </button>
           </div>
         </div>

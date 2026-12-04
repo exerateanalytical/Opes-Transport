@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   WorkflowTaskItem,
   AuditChainEntry,
+  EmployeeRecord,
   SYNTHETIC_BRANCHES,
   SYNTHETIC_TRIPS,
   SYNTHETIC_PARCELS,
@@ -22,7 +23,17 @@ import {
   ConfirmActionDialog,
   EmptyState,
 } from '../ui/SharedPrimitives';
-import { ArrowRight } from 'lucide-react';
+import { DocumentTemplatePayload } from '../documents/DocumentTemplateModal';
+import { Entity360Modal } from '../modules/Entity360Modal';
+import {
+  ArrowRight,
+  Check,
+  X,
+  Hand,
+  ExternalLink,
+  UserCheck,
+  Eye,
+} from 'lucide-react';
 
 interface RoleWorkspaceViewProps {
   roleCode: string;
@@ -35,6 +46,7 @@ interface RoleWorkspaceViewProps {
   onDecideTask: (taskId: string, decision: 'APPROVED' | 'REJECTED', reason: string) => void;
   onNavigateModulePage: (moduleId: string, pageId?: string) => void;
   onOpenPublicPortal?: () => void;
+  onOpenDocument: (doc: DocumentTemplatePayload) => void;
   onRecordAudit: (entry: Omit<AuditChainEntry, 'seq' | 'digest' | 'timestampIso'>) => void;
 }
 
@@ -49,10 +61,12 @@ export const RoleWorkspaceView: React.FC<RoleWorkspaceViewProps> = ({
   onDecideTask,
   onNavigateModulePage,
   onOpenPublicPortal,
+  onOpenDocument,
 }) => {
   const ws = getRoleWorkspace(roleCode);
   const [policyBanner, setPolicyBanner] = useState<{ tone: 'success' | 'danger' | 'warning'; text: string } | null>(null);
   const [checkedSteps, setCheckedSteps] = useState<Record<number, boolean>>({});
+  const [selectedEmployee, setSelectedEmployee] = useState<EmployeeRecord | null>(null);
   const [confirmState, setConfirmState] = useState<{
     open: boolean;
     task?: WorkflowTaskItem;
@@ -259,8 +273,9 @@ export const RoleWorkspaceView: React.FC<RoleWorkspaceViewProps> = ({
                   </div>
                   <div className="flex flex-wrap gap-2 pt-1">
                     {tk.status === 'OPEN' && (
-                      <button type="button" onClick={() => onClaimTask(tk.id)} className="erp-btn-secondary">
-                        {t(locale, 'claimTask')}
+                      <button type="button" onClick={() => onClaimTask(tk.id)} className="erp-btn-secondary inline-flex items-center gap-1.5">
+                        <Hand className="w-4 h-4" aria-hidden="true" />
+                        <span>{t(locale, 'claimTask')}</span>
                       </button>
                     )}
                     {(tk.status === 'OPEN' || tk.status === 'CLAIMED' || tk.status === 'PENDING_APPROVAL') &&
@@ -276,17 +291,19 @@ export const RoleWorkspaceView: React.FC<RoleWorkspaceViewProps> = ({
                               }
                               setConfirmState({ open: true, task: tk, decision: 'APPROVED' });
                             }}
-                            className="erp-btn-primary"
+                            className="erp-btn-primary inline-flex items-center gap-1.5"
                           >
-                            {t(locale, 'approve')}
+                            <Check className="w-4 h-4" aria-hidden="true" />
+                            <span>{t(locale, 'approve')}</span>
                           </button>
                           <button
                             type="button"
                             disabled={isOffline}
                             onClick={() => setConfirmState({ open: true, task: tk, decision: 'REJECTED' })}
-                            className="erp-btn-danger"
+                            className="erp-btn-danger inline-flex items-center gap-1.5"
                           >
-                            {t(locale, 'reject')}
+                            <X className="w-4 h-4" aria-hidden="true" />
+                            <span>{t(locale, 'reject')}</span>
                           </button>
                         </>
                       )}
@@ -302,7 +319,10 @@ export const RoleWorkspaceView: React.FC<RoleWorkspaceViewProps> = ({
             roleCode === 'BRANCH_MANAGER') && (
             <div className="pt-4 border-t border-[#D6DFE7] space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-bold text-[#172B3A]">Staff Directory & Compensation</h3>
+                <h3 className="text-sm font-bold text-[#172B3A] inline-flex items-center gap-2">
+                  <UserCheck className="w-4 h-4 text-[#17446B]" aria-hidden="true" />
+                  <span>Staff Directory & 360° Profiles</span>
+                </h3>
                 <StatusLabel
                   tone={canSeeRestrictedSalary(roleCode) ? 'success' : 'warning'}
                   label={canSeeRestrictedSalary(roleCode) ? t(locale, 'salaryUnmasked') : t(locale, 'salaryRedacted')}
@@ -316,12 +336,13 @@ export const RoleWorkspaceView: React.FC<RoleWorkspaceViewProps> = ({
                       <th className="p-3 font-semibold">Role</th>
                       <th className="p-3 font-semibold">Contact</th>
                       <th className="p-3 font-semibold text-right">Base Salary</th>
+                      <th className="p-3 font-semibold">360°</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#EDF2F6] bg-white">
                     {SYNTHETIC_EMPLOYEES.map((emp) => (
-                      <tr key={emp.code}>
-                        <td className="p-3 font-medium">{emp.fullName}</td>
+                      <tr key={emp.code} className="hover:bg-[#F6F8FA]">
+                        <td className="p-3 font-medium">{emp.fullName.replace(' (DEMO)', '')}</td>
                         <td className="p-3">{emp.roleTitle}</td>
                         <td className="p-3 tabular-nums">{maskPhoneForRole('+237677112233', roleCode)}</td>
                         <td className="p-3 text-right tabular-nums font-semibold">
@@ -330,6 +351,16 @@ export const RoleWorkspaceView: React.FC<RoleWorkspaceViewProps> = ({
                           ) : (
                             <span className="text-[#7A4600]">{t(locale, 'redactedField')}</span>
                           )}
+                        </td>
+                        <td className="p-3">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedEmployee(emp)}
+                            className="erp-btn-secondary min-h-[36px] px-2.5 text-xs inline-flex items-center gap-1"
+                          >
+                            <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Profile</span>
+                          </button>
                         </td>
                       </tr>
                     ))}
@@ -366,18 +397,20 @@ export const RoleWorkspaceView: React.FC<RoleWorkspaceViewProps> = ({
                         <button
                           type="button"
                           onClick={() => onNavigateModulePage(moduleIdFromPageId(stepPageId), stepPageId)}
-                          className="text-[#17446B] text-xs font-semibold underline"
+                          className="text-[#17446B] text-xs font-semibold underline inline-flex items-center gap-1"
                         >
-                          {t(locale, 'openModuleAction')}: {pageTitleFromId(stepPageId)}
+                          <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>{t(locale, 'openModuleAction')}: {pageTitleFromId(stepPageId)}</span>
                         </button>
                       ) : (
                         onOpenPublicPortal && (
                           <button
                             type="button"
                             onClick={onOpenPublicPortal}
-                            className="text-[#17446B] text-xs font-semibold underline"
+                            className="text-[#17446B] text-xs font-semibold underline inline-flex items-center gap-1"
                           >
-                            {t(locale, 'openModuleAction')} Public Portal
+                            <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>{t(locale, 'openModuleAction')} Public Portal</span>
                           </button>
                         )
                       )}
@@ -389,6 +422,14 @@ export const RoleWorkspaceView: React.FC<RoleWorkspaceViewProps> = ({
           </ol>
         </section>
       </div>
+
+      <Entity360Modal
+        target={selectedEmployee ? { kind: 'EMPLOYEE', employee: selectedEmployee } : null}
+        roleCode={roleCode}
+        locale={locale}
+        onClose={() => setSelectedEmployee(null)}
+        onOpenDocument={onOpenDocument}
+      />
 
       <ConfirmActionDialog
         open={Boolean(confirmState.open)}

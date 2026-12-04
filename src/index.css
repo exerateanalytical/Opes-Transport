@@ -175,6 +175,28 @@ html, body {
   left: 16px;
 }
 
+.erp-sidebar-blue {
+  background-color: #17446B;
+  color: #FFFFFF;
+}
+
+.erp-sidebar-item {
+  color: #FFFFFF;
+  border-radius: 6px;
+  transition: background-color 120ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.erp-sidebar-item:hover {
+  background-color: #215C91;
+}
+
+.erp-sidebar-item-active {
+  background-color: #123653;
+  color: #FFFFFF;
+  border-left: 4px solid #FFFFFF;
+  font-weight: 700;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     scroll-behavior: auto !important;
@@ -184,18 +206,55 @@ html, body {
 }
 
 @media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm;
+  }
   .no-print {
     display: none !important;
   }
-  body {
+  html, body {
     background: #FFFFFF !important;
     color: #000000 !important;
+    font-size: 13px !important;
+    line-height: 1.4 !important;
+    overflow: visible !important;
+    height: auto !important;
+  }
+  body.printing-document-modal .erp-app-frame {
+    display: none !important;
+  }
+  .printable-document-overlay {
+    position: static !important;
+    inset: auto !important;
+    background: #FFFFFF !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    display: block !important;
+    overflow: visible !important;
+    max-height: none !important;
+  }
+  .printable-document-sheet {
+    position: static !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: none !important;
+    overflow: visible !important;
+    border: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+  }
+  .printable-section-keep {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
   .print-receipt {
     width: 80mm;
     border: 1px solid #000000;
     padding: 8px;
     font-family: var(--font-mono);
-    font-size: 14px;
+    font-size: 13px;
+    break-inside: avoid;
   }
 }
