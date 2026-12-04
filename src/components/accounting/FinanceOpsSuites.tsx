@@ -8,6 +8,7 @@ import {
   StatusLabel,
 } from '../ui/SharedPrimitives';
 import { DocumentTemplatePayload } from '../documents/DocumentTemplateModal';
+import { ErpUnifiedStore } from '../../store/ErpUnifiedStore';
 import {
   InteractiveDonutCircleChart,
   RadialKpiCircleGrid,
@@ -419,9 +420,49 @@ export const ExpenseClaimsControlPanel: React.FC<FinanceOpsCommonProps> = ({
     if (roleCode === 'AUDITOR') return;
     setClaims((prev) => prev.map((c) => (c.id === id ? { ...c, status } : c)));
     const target = claims.find((c) => c.id === id);
+    let postedJNo = '';
+    if (status === 'APPROVED' && target) {
+      const today = new Date().toISOString().slice(0, 10);
+      postedJNo = `CA-NDF-${Date.now().toString().slice(-4)}`;
+      ErpUnifiedStore.postJournal({
+        id: `JRN-NDF-${Date.now()}`,
+        journalNo: postedJNo,
+        journalCode: 'CA',
+        postingDate: today,
+        periodCode: today.slice(0, 7),
+        branchId: target.branchId || branchId,
+        sourceModule: 'M35-EXPENSES',
+        sourceDocRef: target.ref,
+        description: `Note de frais ${target.ref} — ${target.employeeName} (${target.category})`,
+        status: 'POSTED',
+        makerName: roleCode,
+        approverName: 'M35-CHECKER-APPROVED',
+        hashDigest: `NDF${Date.now().toString(16)}`,
+        lines: [
+          {
+            id: `NL-${Date.now()}-1`,
+            accountCode: target.ohadaAccount,
+            label: `${target.category} (${target.employeeName})`,
+            debitXaf: target.amountXaf,
+            creditXaf: 0,
+            costCenter: target.ohadaAccount === '624100' ? 'CC-WORKSHOP' : 'CC-TERMINALS',
+            branchId: target.branchId || branchId,
+          },
+          {
+            id: `NL-${Date.now()}-2`,
+            accountCode: '571100',
+            label: `Décaissement caisse note de frais ${target.ref}`,
+            debitXaf: 0,
+            creditXaf: target.amountXaf,
+            costCenter: 'CC-TREASURY',
+            branchId: target.branchId || branchId,
+          },
+        ],
+      });
+    }
     setFeedback(
       status === 'APPROVED'
-        ? `Note de frais ${target?.ref} approuvée et prête pour imputation comptable (${target?.ohadaAccount} / 571100).`
+        ? `Note de frais ${target?.ref} approuvée et comptabilisée au Grand Livre (${postedJNo} : ${target?.ohadaAccount} / 571100) — Budget mis à jour !`
         : `Note de frais ${target?.ref} rejetée.`
     );
     onRecordAudit({

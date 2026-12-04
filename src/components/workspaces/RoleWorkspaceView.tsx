@@ -9,11 +9,11 @@ import {
   SYNTHETIC_EMPLOYEES,
 } from '../../data/domainSeedData';
 import {
-  INITIAL_SYSCOHADA_ACCOUNTS,
-  INITIAL_SYSCOHADA_JOURNALS,
   HISTORICAL_MONTHLY_FINANCE_2026,
   computeSyscohadaStatements,
 } from '../../data/syscohadaData';
+import { useErpStore } from '../../store/ErpUnifiedStore';
+import { BudgetNotificationService } from '../../services/accounting/BudgetNotificationService';
 import { exportCompleteSyscohadaExcelPack } from '../../utils/documentExporters';
 import {
   getRoleWorkspace,
@@ -85,6 +85,7 @@ export const RoleWorkspaceView: React.FC<RoleWorkspaceViewProps> = ({
   onOpenPublicPortal,
   onOpenDocument,
 }) => {
+  const store = useErpStore();
   const ws = getRoleWorkspace(roleCode);
   const [policyBanner, setPolicyBanner] = useState<{ tone: 'success' | 'danger' | 'warning'; text: string } | null>(null);
   const [checkedSteps, setCheckedSteps] = useState<Record<number, boolean>>({});
@@ -107,18 +108,23 @@ export const RoleWorkspaceView: React.FC<RoleWorkspaceViewProps> = ({
     (tk) => (tk.assignedRole === roleCode || roleCode === 'AUDITOR') && (isHqScope || tk.branchId === branchId)
   );
 
-  const branchTrips = isHqScope ? SYNTHETIC_TRIPS : SYNTHETIC_TRIPS.filter((tr) => tr.originBranchId === branchId);
+  const branchTrips = isHqScope ? store.trips : store.trips.filter((tr) => tr.originBranchId === branchId);
   const totalSeats = branchTrips.reduce((s, tr) => s + tr.totalSeats, 0);
   const soldSeats = branchTrips.reduce((s, tr) => s + tr.occupiedSeats.length, 0);
   const totalFuelL = branchTrips.reduce((s, tr) => s + tr.fuelLitersEst, 0);
   const totalDistKm = branchTrips.reduce((s, tr) => s + tr.distanceKm, 0);
   const gCo2PerPkm = totalDistKm > 0 && soldSeats > 0 ? Math.round((totalFuelL * 2680) / (totalDistKm * soldSeats)) : 0;
 
-  const totalPayrollAggregate = SYNTHETIC_EMPLOYEES.reduce((s, e) => s + e.baseSalaryXaf, 0);
+  const totalPayrollAggregate = store.employees.reduce((s, e) => s + e.baseSalaryXaf, 0);
   const syscohadaStmt = useMemo(
-    () => computeSyscohadaStatements(INITIAL_SYSCOHADA_ACCOUNTS, INITIAL_SYSCOHADA_JOURNALS),
-    []
+    () => computeSyscohadaStatements(store.accounts, store.journals),
+    [store.accounts, store.journals]
   );
+  const activeBudgetAlerts = BudgetNotificationService.getAlertsForRole(roleCode).filter((a) => !a.acknowledged);
+  const pendingLeavesCount = store.leaveRequests.filter((l) => l.status === 'PENDING_HR').length;
+  const openWorkOrdersCount = store.workOrders.filter((w) => !w.safetyReleasedForDispatch).length;
+  const openSupportCount = store.supportCases.filter((c) => c.status !== 'RESOLVED').length;
+
   const totalSyscohadaDebit = syscohadaStmt.kpis.chiffreAffairesXaf;
   const showFinanceDeck = [
     'HQ_EXEC',
@@ -145,29 +151,29 @@ export const RoleWorkspaceView: React.FC<RoleWorkspaceViewProps> = ({
   ): { value: string; detail: string; tone?: 'success' | 'warning' | 'danger' | 'info' | 'neutral' } => {
     const low = kpiLabel.toLowerCase();
     if (roleCode === 'PUBLIC') {
-      return { value: `${SYNTHETIC_TRIPS.length} Departures`, detail: 'Published routes' };
+      return { value: `${store.trips.length} Departures`, detail: 'Published routes' };
     }
     if (roleCode === 'AUDITOR') {
       return idx === 0
-        ? { value: 'Read-Only', detail: 'Audit review scope', tone: 'info' }
+        ? { value: `${store.journals.length} GL Entries`, detail: 'Read-Only Immutable Audit Scope', tone: 'info' }
         : { value: `${visibleTasks.length} Items`, detail: definition.slice(0, 55) };
     }
     if (low.includes('salary') || low.includes('payroll')) {
       return canSeeRestrictedSalary(roleCode)
-        ? { value: formatXaf(totalPayrollAggregate, locale), detail: 'Payroll summary', tone: 'success' }
+        ? { value: formatXaf(totalPayrollAggregate, locale), detail: `${store.employees.length} active CNPS staff`, tone: 'success' }
         : { value: t(locale, 'redactedField'), detail: 'Payroll team only', tone: 'warning' };
     }
     if (low.includes('revenue') || low.includes('cash') || low.includes('ledger') || low.includes('variance') || low.includes('budget')) {
-      return { value: formatXaf(totalSyscohadaDebit, locale), detail: definition.slice(0, 60), tone: 'neutral' };
+      return { value: formatXaf(totalSyscohadaDebit, locale), detail: `${store.journals.length} live GL entries synced`, tone: 'neutral' };
     }
     if (low.includes('parcel') || low.includes('cargo') || low.includes('shipment') || low.includes('delivery')) {
-      return { value: `${SYNTHETIC_PARCELS.length} Waybills`, detail: branchName };
+      return { value: `${store.parcels.length} Waybills`, detail: branchName };
     }
     if (low.includes('fuel') || low.includes('emission') || low.includes('co2')) {
       return { value: `${gCo2PerPkm} gCO2e/pkm`, detail: 'Estimated fleet intensity' };
     }
     if (low.includes('seat') || low.includes('trip') || low.includes('dispatch') || low.includes('boarding') || low.includes('fleet')) {
-      return { value: `${soldSeats} / ${totalSeats || 0}`, detail: `${branchTrips.length} scheduled departures` };
+      return { value: `${soldSeats} / ${totalSeats || 0}`, detail: `${branchTrips.length} departures · ${store.bookings.length} live bookings` };
     }
     return {
       value: `${visibleTasks.length} Pending`,
@@ -263,6 +269,41 @@ export const RoleWorkspaceView: React.FC<RoleWorkspaceViewProps> = ({
         </div>
       </section>
 
+      {/* Live Cross-Module Operational Pulse */}
+      <section aria-label="Live Cross-Module Operational Pulse" className="erp-panel p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="font-bold text-[#172B3A]">Live ERP Sync:</span>
+          <button type="button" onClick={() => onNavigateModulePage('M32', 'M32-P02')} className="underline text-[#17446B] font-semibold tabular-nums">
+            {store.journals.length} GL Journals
+          </button>
+          <span aria-hidden="true">·</span>
+          <button type="button" onClick={() => onNavigateModulePage('M08')} className="underline text-[#17446B] font-semibold tabular-nums">
+            {store.bookings.length} Live Bookings
+          </button>
+          <span aria-hidden="true">·</span>
+          <button type="button" onClick={() => onNavigateModulePage('M29')} className="underline text-[#17446B] font-semibold tabular-nums">
+            {pendingLeavesCount} Pending HR Leaves
+          </button>
+          <span aria-hidden="true">·</span>
+          <button type="button" onClick={() => onNavigateModulePage('M25')} className="underline text-[#17446B] font-semibold tabular-nums">
+            {openWorkOrdersCount} Active Work Orders
+          </button>
+          <span aria-hidden="true">·</span>
+          <button type="button" onClick={() => onNavigateModulePage('M41')} className="underline text-[#17446B] font-semibold tabular-nums">
+            {openSupportCount} Support Cases
+          </button>
+        </div>
+        {activeBudgetAlerts.length > 0 && (
+          <button
+            type="button"
+            onClick={() => onNavigateModulePage('M32', 'M32-BUDGET')}
+            className="px-3 py-1.5 rounded-[6px] border border-[#C26D1F] bg-[#FFF8F1] text-[#8A4609] font-bold hover:bg-[#FEF3E6]"
+          >
+            {activeBudgetAlerts.length} Budget Alert(s) &ge; 90% → Review
+          </button>
+        )}
+      </section>
+
       {showFinanceDeck && (
         <section aria-labelledby="finance-bi-deck-heading" className="space-y-5">
           <div className="erp-panel p-5 flex flex-wrap items-center justify-between gap-3">
@@ -330,8 +371,8 @@ export const RoleWorkspaceView: React.FC<RoleWorkspaceViewProps> = ({
                     exportCompleteSyscohadaExcelPack(
                       letterhead,
                       syscohadaStmt,
-                      INITIAL_SYSCOHADA_ACCOUNTS,
-                      INITIAL_SYSCOHADA_JOURNALS,
+                      store.accounts,
+                      store.journals,
                       auditChain,
                       'Liasse SYSCOHADA 2026'
                     )

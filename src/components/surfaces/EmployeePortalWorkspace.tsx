@@ -1,5 +1,9 @@
 import React, { useState } from 'react';
-import { ErpUnifiedStore } from '../../store/ErpUnifiedStore';
+import {
+  ErpUnifiedStore,
+  computeCameroonCnpsPayroll,
+  useErpStore,
+} from '../../store/ErpUnifiedStore';
 import {
   SYNTHETIC_EMPLOYEES,
   EMPLOYEE_360_MAP,
@@ -97,7 +101,8 @@ export const EmployeePortalWorkspace: React.FC<{
   onOpenDocument,
   onRecordAudit,
 }) => {
-  const baseEmployee = SYNTHETIC_EMPLOYEES[0];
+  const store = useErpStore();
+  const baseEmployee = store.employees[0] || SYNTHETIC_EMPLOYEES[0];
   const baseDetail = EMPLOYEE_360_MAP[baseEmployee.code];
 
   const [banner, setBanner] = useState<{ tone: 'success' | 'danger' | 'info'; text: string } | null>(
@@ -216,12 +221,33 @@ export const EmployeePortalWorkspace: React.FC<{
   });
 
   const cleanName = baseEmployee.fullName.replace(' (DEMO)', '');
-  const assignedTrips = SYNTHETIC_TRIPS.filter(
-    (tr) => tr.driverName.includes('Samuel') || tr.id === 'TRP-01' || tr.id === 'TRP-02'
+  const assignedTrips = store.trips.filter(
+    (tr) => tr.driverName.includes('Samuel') || tr.id === 'TRP-01' || tr.id === 'TRP-02' || tr.id === store.trips[0]?.id
   );
   const openTasksCount = tasks.filter((tk) => tk.status !== 'COMPLETED').length;
   const unreadAnnouncementsCount = announcements.filter((a) => !a.acknowledged).length;
-  const latestPayslip = SYNTHETIC_EMPLOYEE_PAYSLIPS[0];
+
+  // Merge live CNPS payroll runs from M31 Payroll into employee self-service payslips
+  const liveCnpsProfile = store.employees.find((e) => e.code === baseEmployee.code) || store.employees[0];
+  const liveCalc = liveCnpsProfile ? computeCameroonCnpsPayroll(liveCnpsProfile) : null;
+  const dynamicPayslips = [
+    ...(liveCalc
+      ? store.payrollRuns.map((pr) => ({
+          ref: `PAY-${pr.periodCode}-${baseEmployee.code}`,
+          periodLabel: `${pr.periodCode} (CNPS Live)`,
+          issueDate: pr.runDate,
+          baseSalaryXaf: liveCnpsProfile.baseSalaryXaf,
+          allowancesXaf: liveCnpsProfile.transportAllowanceXaf + liveCnpsProfile.housingAllowanceXaf,
+          cnpsXaf: liveCalc.pvidEmployeeXaf,
+          irppXaf: liveCalc.irppXaf + liveCalc.cacXaf + liveCalc.cfcEmployeeXaf + liveCalc.ravCrtvXaf + liveCalc.tdlXaf,
+          netPayXaf: liveCalc.netPayXaf,
+          status: (pr.status === 'LOCKED_POSTED' ? 'PAID' : 'CERTIFIED') as 'PAID' | 'CERTIFIED',
+        }))
+      : []),
+    ...SYNTHETIC_EMPLOYEE_PAYSLIPS,
+  ];
+  const latestPayslip = dynamicPayslips[0];
+  const myAttendanceLogs = store.attendanceRecords.filter((a) => a.empCode === baseEmployee.code);
 
   const openPayslipDoc = (ps: (typeof SYNTHETIC_EMPLOYEE_PAYSLIPS)[number]) => {
     if (!onOpenDocument) return;
@@ -631,7 +657,7 @@ export const EmployeePortalWorkspace: React.FC<{
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EDF2F6] bg-white">
-                  {SYNTHETIC_EMPLOYEE_PAYSLIPS.map((ps) => (
+                  {dynamicPayslips.map((ps) => (
                     <tr key={ps.ref}>
                       <td className="p-3 font-bold tabular-nums">{ps.ref}</td>
                       <td className="p-3">{ps.periodLabel}</td>
@@ -666,23 +692,67 @@ export const EmployeePortalWorkspace: React.FC<{
         </div>
       )}
 
-      {/* SECTION 3: SHIFTS & ROSTER */}
+      {/* SECTION 3: SHIFTS & ROSTER + LIVE ATTENDANCE TIMECLOCK */}
       {activeSection === 'SHIFTS' && (
-        <div className="erp-panel p-5 space-y-4 text-sm">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="space-y-4 text-sm">
+          <div className="erp-panel p-5 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="text-base font-bold text-[#172B3A]">Weekly Duty Shift Schedule</h3>
-              <div className="text-xs text-[#465A69]">Home Base: Yaoundé Mvan Terminal · Operations Supervisor: M. Atemengue</div>
+              <h3 className="text-base font-bold text-[#172B3A]">Daily Attendance Timeclock (Synced to M30 HR)</h3>
+              <div className="text-xs text-[#465A69]">
+                {myAttendanceLogs[0]
+                  ? `Latest log (${myAttendanceLogs[0].date}): In ${myAttendanceLogs[0].clockIn} · Out ${myAttendanceLogs[0].clockOut} (${myAttendanceLogs[0].status})`
+                  : 'Clock in when starting shift — records sync live to HR Attendance & Overtime.'}
+              </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setShiftSwapOpen(true)}
-              className="erp-btn-primary min-h-[42px] px-4 text-xs inline-flex items-center gap-1.5"
-            >
-              <RefreshCw className="w-4 h-4" aria-hidden="true" />
-              <span>Request Shift Swap</span>
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const rec = ErpUnifiedStore.clockEmployeeAttendance({
+                    empCode: baseEmployee.code,
+                    empName: cleanName,
+                    branchId: baseEmployee.branchId,
+                    action: 'CHECK_IN',
+                  });
+                  setBanner({ tone: 'success', text: `Clocked IN at ${rec.clockIn} (${rec.date}) — synced live to M30 Attendance.` });
+                }}
+                className="erp-btn-primary min-h-[40px] px-4 text-xs"
+              >
+                Clock In Now
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const rec = ErpUnifiedStore.clockEmployeeAttendance({
+                    empCode: baseEmployee.code,
+                    empName: cleanName,
+                    branchId: baseEmployee.branchId,
+                    action: 'CHECK_OUT',
+                  });
+                  setBanner({ tone: 'info', text: `Clocked OUT at ${rec.clockOut} (${rec.date}) — synced live to M30 Attendance.` });
+                }}
+                className="erp-btn-secondary min-h-[40px] px-4 text-xs"
+              >
+                Clock Out Now
+              </button>
+            </div>
           </div>
+
+          <div className="erp-panel p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-[#172B3A]">Weekly Duty Shift Schedule</h3>
+                <div className="text-xs text-[#465A69]">Home Base: Yaoundé Mvan Terminal · Operations Supervisor: M. Atemengue</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShiftSwapOpen(true)}
+                className="erp-btn-primary min-h-[42px] px-4 text-xs inline-flex items-center gap-1.5"
+              >
+                <RefreshCw className="w-4 h-4" aria-hidden="true" />
+                <span>Request Shift Swap</span>
+              </button>
+            </div>
 
           <div className="overflow-x-auto border border-[#D6DFE7] rounded-[8px]">
             <table className="w-full text-left text-xs sm:text-sm">
@@ -715,6 +785,7 @@ export const EmployeePortalWorkspace: React.FC<{
                 </tr>
               </tbody>
             </table>
+          </div>
           </div>
         </div>
       )}
@@ -1214,11 +1285,25 @@ export const EmployeePortalWorkspace: React.FC<{
 
           <div className="lg:col-span-5 erp-panel p-5 space-y-3">
             <h3 className="text-base font-bold text-[#172B3A]">
-              Leave Balances ({baseDetail?.leaveBalanceDays ?? 14} Days Available)
+              Live Leave Requests &amp; Balance ({liveCnpsProfile?.leaveBalanceDays ?? baseDetail?.leaveBalanceDays ?? 14} Days Available)
             </h3>
             <div className="space-y-2.5">
-              {leaveRequests.map((lr) => (
+              {store.leaveRequests.map((lr) => (
                 <div key={lr.id} className="erp-panel-muted p-3.5 space-y-1 text-xs">
+                  <div className="flex justify-between gap-2">
+                    <strong className="text-[#172B3A]">{lr.id} · {lr.leaveType} ({lr.empName})</strong>
+                    <StatusLabel
+                      tone={lr.status === 'APPROVED' ? 'success' : lr.status === 'REJECTED' ? 'danger' : 'warning'}
+                      label={lr.status.replace(/_/g, ' ')}
+                    />
+                  </div>
+                  <div className="text-[#465A69] tabular-nums">
+                    {lr.startDate} → {lr.endDate} · {lr.days} Days · {lr.reason}
+                  </div>
+                </div>
+              ))}
+              {leaveRequests.map((lr) => (
+                <div key={lr.id} className="erp-panel-muted p-3.5 space-y-1 text-xs opacity-80">
                   <div className="flex justify-between gap-2">
                     <strong className="text-[#172B3A]">{lr.id} · {lr.type}</strong>
                     <StatusLabel

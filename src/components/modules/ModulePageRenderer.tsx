@@ -70,7 +70,7 @@ import {
 } from '../accounting/FinanceOpsSuites';
 import { FinancialDashboard } from '../accounting/FinancialDashboard';
 import { HrCnpsSuite } from '../hr/HrCnpsSuite';
-import { ErpUnifiedStore } from '../../store/ErpUnifiedStore';
+import { ErpUnifiedStore, useErpStore } from '../../store/ErpUnifiedStore';
 import {
   InteractiveDonutCircleChart,
   RadialKpiCircleGrid,
@@ -609,6 +609,7 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
   onBack,
   onRecordAudit,
 }) => {
+  const erpStore = useErpStore();
   const mod = SPEC_DATA.modules.find((m) => m.id === moduleId) || SPEC_DATA.modules[0];
   const modulePages = useMemo(
     () => SPEC_DATA.pages.filter((p) => p.moduleId === mod.id),
@@ -1195,15 +1196,15 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
   const renderDomainPanel = () => {
     // 1. Executive Management & Business Intelligence (M01, M44)
     if (mod.id === 'M01' || mod.id === 'M44') {
-      const totalDist = SYNTHETIC_TRIPS.reduce((s, tr) => s + tr.distanceKm, 0);
-      const totalFuel = SYNTHETIC_TRIPS.reduce((s, tr) => s + tr.fuelLitersEst, 0);
-      const totalPax = SYNTHETIC_TRIPS.reduce((s, tr) => s + tr.occupiedSeats.length, 0);
-      const totalCap = SYNTHETIC_TRIPS.reduce((s, tr) => s + tr.totalSeats, 0);
+      const totalDist = erpStore.trips.reduce((s, tr) => s + tr.distanceKm, 0);
+      const totalFuel = erpStore.trips.reduce((s, tr) => s + tr.fuelLitersEst, 0);
+      const totalPax = erpStore.trips.reduce((s, tr) => s + tr.occupiedSeats.length, 0);
+      const totalCap = erpStore.trips.reduce((s, tr) => s + tr.totalSeats, 0);
       const gCo2Pkm = Math.round((totalFuel * 2680) / (totalDist * Math.max(totalPax, 1)));
       const loadPct = Math.round((totalPax / Math.max(totalCap, 1)) * 100);
       const biStatements = computeSyscohadaStatements(
-        INITIAL_SYSCOHADA_ACCOUNTS,
-        INITIAL_SYSCOHADA_JOURNALS
+        erpStore.accounts,
+        erpStore.journals
       );
       const monthlyTrendData = HISTORICAL_MONTHLY_FINANCE_2026.map((m) => {
         const rev = m.passengerRevXaf + m.parcelRevXaf;
@@ -1281,8 +1282,8 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
                   exportCompleteSyscohadaExcelPack(
                     letterhead,
                     biStatements,
-                    INITIAL_SYSCOHADA_ACCOUNTS,
-                    INITIAL_SYSCOHADA_JOURNALS,
+                    erpStore.accounts,
+                    erpStore.journals,
                     auditChain,
                     'BI Executive Pack 2026'
                   )
@@ -1298,7 +1299,7 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
                   exportSafeCsv(
                     `camtransport-${mod.id.toLowerCase()}.csv`,
                     ['Trip', 'Origin', 'Destination', 'Seats Sold', 'Distance km', 'Fuel L'],
-                    SYNTHETIC_TRIPS.map((tr) => [
+                    erpStore.trips.map((tr) => [
                       tr.tripCode,
                       tr.originCity,
                       tr.destCity,
@@ -1555,7 +1556,7 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EDF2F6]">
-                {SYNTHETIC_TRIPS.map((tr) => (
+                {erpStore.trips.map((tr) => (
                   <tr key={tr.id} className="hover:bg-[#F6F8FA]">
                     <td className="p-3.5 tabular-nums font-bold">{tr.tripCode}</td>
                     <td className="p-3.5">{tr.originCity} → {tr.destCity}</td>
@@ -1678,70 +1679,109 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
 
     // 6. Seats, Reservations, Ticketing, Boarding & Passenger Manifests (M06, M07, M08, M10, M11)
     if (['M06', 'M07', 'M08', 'M10', 'M11'].includes(mod.id)) {
-      const trip = SYNTHETIC_TRIPS[0];
+      const trip = erpStore.trips[0] || SYNTHETIC_TRIPS[0];
       return (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          <div className="lg:col-span-7 erp-panel p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-[#172B3A]">
-                {trip.originCity} → {trip.destCity} ({trip.tripCode})
-              </h3>
-              <span className="tabular-nums text-sm font-bold text-[#17446B]">
-                {formatXaf(trip.fareXaf, locale)}
-              </span>
-            </div>
-            <SeatMapAndList
-              totalSeats={trip.totalSeats}
-              occupiedSeats={trip.occupiedSeats}
-              heldSeats={trip.heldSeats}
-              blockedSeats={trip.blockedSeats}
-              selectedSeat={selectedSeat}
-              onSelectSeat={setSelectedSeat}
-            />
-          </div>
-          <div className="lg:col-span-5">
-            {ticketIssued ? (
-              <ReceiptPreview
-                pnr={ticketIssued.pnr}
-                passengerName={pageForm.values.passenger_name || 'Walk-in Passenger'}
-                routeLabel={`${trip.originCity} -> ${trip.destCity}`}
-                seat={selectedSeat}
-                amountXaf={trip.fareXaf}
-                branchName={branchId}
-                isDuplicate={ticketIssued.duplicate}
-                locale={locale}
-                letterhead={letterhead}
-                onVerifyQr={onVerifyQr}
-                onPrint={() => triggerInlineReceiptPrint()}
-                onOpenFullPass={() =>
-                  onOpenDocument({
-                    kind: 'BOARDING_PASS',
-                    docRef: ticketIssued.pnr,
-                    recipientTitle: pageForm.values.passenger_name || 'Walk-in Passenger',
-                    recipientSubtitle: `${trip.originCity} → ${trip.destCity} · Seat ${selectedSeat}`,
-                    subjectLine: `Official Passenger Boarding Pass — Trip ${trip.tripCode}`,
-                    issueDate: new Date().toISOString().slice(0, 10),
-                    validUntilOrPeriod: formatDoualaDateTime(trip.departureIso, locale),
-                    metaFields: [
-                      { label: 'Coach', value: `${trip.vehiclePlate} (70 Seats)` },
-                      { label: 'Issuing Terminal', value: branchId },
-                    ],
-                    lineItems: [
-                      { description: `Interurban Seat Ticket (${trip.originCity} → ${trip.destCity}, Seat ${selectedSeat})`, qty: 1, unitPriceXaf: trip.fareXaf, totalXaf: trip.fareXaf },
-                    ],
-                    notes: 'Scan QR code at departure boarding gate for instant verification.',
-                  })
-                }
-              />
-            ) : (
-              <div className="erp-panel p-5 text-sm text-[#465A69] space-y-2">
-                <div className="font-bold text-[#172B3A]">Boarding & Seat Summary</div>
-                <p>
-                  Selected seat <span className="tabular-nums font-bold text-[#172B3A]">{selectedSeat}</span> ·{' '}
-                  {trip.occupiedSeats.length}/{trip.totalSeats} passengers confirmed on manifest.
-                </p>
+        <div className="space-y-5">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <div className="lg:col-span-7 erp-panel p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-bold text-[#172B3A]">
+                  {trip.originCity} → {trip.destCity} ({trip.tripCode})
+                </h3>
+                <span className="tabular-nums text-sm font-bold text-[#17446B]">
+                  {formatXaf(trip.fareXaf, locale)}
+                </span>
               </div>
-            )}
+              <SeatMapAndList
+                totalSeats={trip.totalSeats}
+                occupiedSeats={trip.occupiedSeats}
+                heldSeats={trip.heldSeats}
+                blockedSeats={trip.blockedSeats}
+                selectedSeat={selectedSeat}
+                onSelectSeat={setSelectedSeat}
+              />
+            </div>
+            <div className="lg:col-span-5">
+              {ticketIssued ? (
+                <ReceiptPreview
+                  pnr={ticketIssued.pnr}
+                  passengerName={pageForm.values.passenger_name || 'Walk-in Passenger'}
+                  routeLabel={`${trip.originCity} -> ${trip.destCity}`}
+                  seat={selectedSeat}
+                  amountXaf={trip.fareXaf}
+                  branchName={branchId}
+                  isDuplicate={ticketIssued.duplicate}
+                  locale={locale}
+                  letterhead={letterhead}
+                  onVerifyQr={onVerifyQr}
+                  onPrint={() => triggerInlineReceiptPrint()}
+                  onOpenFullPass={() =>
+                    onOpenDocument({
+                      kind: 'BOARDING_PASS',
+                      docRef: ticketIssued.pnr,
+                      recipientTitle: pageForm.values.passenger_name || 'Walk-in Passenger',
+                      recipientSubtitle: `${trip.originCity} → ${trip.destCity} · Seat ${selectedSeat}`,
+                      subjectLine: `Official Passenger Boarding Pass — Trip ${trip.tripCode}`,
+                      issueDate: new Date().toISOString().slice(0, 10),
+                      validUntilOrPeriod: formatDoualaDateTime(trip.departureIso, locale),
+                      metaFields: [
+                        { label: 'Coach', value: `${trip.vehiclePlate} (70 Seats)` },
+                        { label: 'Issuing Terminal', value: branchId },
+                      ],
+                      lineItems: [
+                        { description: `Interurban Seat Ticket (${trip.originCity} → ${trip.destCity}, Seat ${selectedSeat})`, qty: 1, unitPriceXaf: trip.fareXaf, totalXaf: trip.fareXaf },
+                      ],
+                      notes: 'Scan QR code at departure boarding gate for instant verification.',
+                    })
+                  }
+                />
+              ) : (
+                <div className="erp-panel p-5 text-sm text-[#465A69] space-y-2">
+                  <div className="font-bold text-[#172B3A]">Boarding &amp; Seat Summary</div>
+                  <p>
+                    Selected seat <span className="tabular-nums font-bold text-[#172B3A]">{selectedSeat}</span> ·{' '}
+                    {trip.occupiedSeats.length}/{trip.totalSeats} passengers confirmed on live manifest.
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="erp-panel p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-sm font-bold text-[#172B3A]">
+                Live Cross-Channel Bookings &amp; GL Sync Register ({erpStore.bookings.length})
+              </h4>
+              <StatusLabel tone="success" label="Web + POS + GL Synced" />
+            </div>
+            <div className="overflow-x-auto border border-[#D6DFE7] rounded-[6px]">
+              <table className="w-full text-left text-xs sm:text-sm">
+                <thead className="bg-[#EDF2F6] text-[#465A69]">
+                  <tr>
+                    <th className="p-3 font-semibold">PNR</th>
+                    <th className="p-3 font-semibold">Passenger</th>
+                    <th className="p-3 font-semibold">Route</th>
+                    <th className="p-3 font-semibold">Seats</th>
+                    <th className="p-3 font-semibold">Channel / Method</th>
+                    <th className="p-3 font-semibold text-right">Paid</th>
+                    <th className="p-3 font-semibold">GL Journal</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EDF2F6]">
+                  {erpStore.bookings.map((bk) => (
+                    <tr key={bk.id} className="hover:bg-[#F6F8FA]">
+                      <td className="p-3 tabular-nums font-bold text-[#17446B]">{bk.ticketRef}</td>
+                      <td className="p-3 font-medium text-[#172B3A]">{bk.passengerName}</td>
+                      <td className="p-3">{bk.routeLabel}</td>
+                      <td className="p-3 tabular-nums font-semibold">{bk.seats.join(', ')}</td>
+                      <td className="p-3 text-xs">{bk.channel} · {bk.paymentMethod}</td>
+                      <td className="p-3 text-right tabular-nums font-bold">{formatXaf(bk.totalPaidXaf, locale)}</td>
+                      <td className="p-3 tabular-nums text-[#176448] font-semibold">{bk.postedJournalNo || 'SYNCED'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       );
@@ -1855,7 +1895,7 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EDF2F6]">
-              {SYNTHETIC_PARCELS.map((p) => (
+              {erpStore.parcels.map((p) => (
                 <tr key={p.waybill} className="hover:bg-[#F6F8FA]">
                   <td className="p-3.5 tabular-nums font-bold">{p.waybill}</td>
                   <td className="p-3.5">
@@ -1910,11 +1950,12 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
 
     // 9. Luggage, Warehousing & Last-Mile Delivery (M18, M19, M20)
     if (['M18', 'M19', 'M20'].includes(mod.id)) {
+      const leadParcel = erpStore.parcels[0] || SYNTHETIC_PARCELS[0];
       return (
         <div className="erp-panel p-5 space-y-4 text-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-base font-bold text-[#172B3A]">
-              Custody, Warehouse Bins & Last-Mile Delivery
+              Custody, Warehouse Bins &amp; Last-Mile Delivery
             </h3>
             <div className="flex items-center gap-3">
               <AutoSaveStatusIndicator
@@ -1937,14 +1978,14 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
             </div>
             <div className="erp-panel-muted p-4 flex items-center justify-between gap-3">
               <div>
-                <div className="text-[#465A69] text-xs">Active Reference</div>
+                <div className="text-[#465A69] text-xs">Active Reference · Current Bin: {('bayBinCode' in leadParcel && leadParcel.bayBinCode) || 'BAY-A-01'}</div>
                 <div className="font-bold tabular-nums text-[#172B3A]">
-                  {SYNTHETIC_PARCELS[0].waybill} · {SYNTHETIC_PARCELS[0].destCity}
+                  {leadParcel.waybill} · {leadParcel.destCity} ({leadParcel.status.replace(/_/g, ' ')})
                 </div>
               </div>
               <button
                 type="button"
-                onClick={() => setEntity360Target({ kind: 'PARCEL', parcel: SYNTHETIC_PARCELS[0] })}
+                onClick={() => setEntity360Target({ kind: 'PARCEL', parcel: leadParcel })}
                 className="erp-btn-secondary min-h-[38px] px-3 py-1.5 text-xs inline-flex items-center gap-1.5"
               >
                 <Eye className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1956,17 +1997,18 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
             type="button"
             disabled={warehouseBinForm.isSubmitting}
             onClick={() =>
-              void warehouseBinForm.handleSubmit((vals) =>
-                executeCommand(
+              void warehouseBinForm.handleSubmit((vals) => {
+                ErpUnifiedStore.updateParcelCustody(leadParcel.waybill, vals.binCode, 'IN_TRANSIT');
+                return executeCommand(
                   activePage?.actions[0]?.permission || 'parcels.m16-p03.scan-transfer',
-                  `Update Custody Scan (${SYNTHETIC_PARCELS[0].waybill} in ${vals.binCode})`
-                )
-              )
+                  `Update Custody Scan (${leadParcel.waybill} in ${vals.binCode})`
+                );
+              })
             }
             className="erp-btn-primary inline-flex items-center gap-2"
           >
             <ScanLine className="w-4 h-4" aria-hidden="true" />
-            <span>Confirm Custody & Delivery Scan</span>
+            <span>Confirm Custody &amp; Delivery Scan</span>
           </button>
         </div>
       );
@@ -1974,7 +2016,9 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
 
     // 10. Drivers & Crew Management (M23)
     if (mod.id === 'M23') {
-      const crew = employeesList.filter((e) => e.roleTitle.toLowerCase().includes('driver'));
+      const crew = (erpStore.employees.length > 0 ? erpStore.employees : employeesList).filter(
+        (e) => e.roleTitle.toLowerCase().includes('driver') || e.roleTitle.toLowerCase().includes('chauffeur') || e.roleTitle.toLowerCase().includes('hôtesse')
+      );
       return (
         <div className="space-y-4">
           <div className="erp-panel p-4 flex flex-wrap items-center justify-between gap-3">
@@ -2052,7 +2096,7 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
             </button>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {SYNTHETIC_TRIPS.map((tr) => (
+            {erpStore.trips.map((tr) => (
               <div key={tr.id} className="erp-panel-muted p-4 flex items-center justify-between text-xs">
                 <div>
                   <div className="font-bold text-[#172B3A]">{tr.vehiclePlate} · {tr.tripCode}</div>
@@ -2152,7 +2196,7 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
           </div>
 
           <div className="erp-panel p-5 space-y-3 text-sm max-w-2xl">
-            <div className="font-bold text-[#172B3A]">Workshop Work Order Release</div>
+            <div className="font-bold text-[#172B3A]">Workshop Work Order Release (Live Sync to Fleet &amp; Crew Dispatch)</div>
             <div className="flex flex-wrap gap-3">
               <select
                 aria-label="Select work order"
@@ -2160,7 +2204,7 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
                 onChange={(e) => setSelectedWoId(e.target.value)}
                 className="erp-input flex-1 min-w-[260px]"
               >
-                {SYNTHETIC_WORK_ORDERS.map((wo) => (
+                {erpStore.workOrders.map((wo) => (
                   <option key={wo.id} value={wo.id}>
                     {wo.id} · {wo.vehiclePlate} ({wo.status.replace(/_/g, ' ')})
                   </option>
@@ -2168,12 +2212,20 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
               </select>
               <button
                 type="button"
-                onClick={() =>
+                onClick={() => {
+                  const released = ErpUnifiedStore.releaseWorkOrderSafety(selectedWoId);
+                  if (released.vehiclePlate) {
+                    setVehiclesList((prev) =>
+                      prev.map((v) =>
+                        v.plate === released.vehiclePlate ? { ...v, safetyStatus: 'CLEARED' } : v
+                      )
+                    );
+                  }
                   void executeCommand(
                     activePage?.actions[0]?.permission || 'safety.m39-p03.verify',
-                    `Verify Safety Release for ${selectedWoId}`
-                  )
-                }
+                    `Verify Safety Release for ${selectedWoId}${released.vehiclePlate ? ` (Coach ${released.vehiclePlate} cleared for dispatch)` : ''}`
+                  );
+                }}
                 className="erp-btn-primary inline-flex items-center gap-2"
               >
                 <ShieldCheck className="w-4 h-4" aria-hidden="true" />
@@ -2210,27 +2262,101 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
                 <tr>
                   <th className="p-3.5 font-semibold">Part SKU</th>
                   <th className="p-3.5 font-semibold">Item Description</th>
-                  <th className="p-3.5 font-semibold">Depot Bin</th>
+                  <th className="p-3.5 font-semibold">Branch</th>
                   <th className="p-3.5 font-semibold text-right">On Hand</th>
                   <th className="p-3.5 font-semibold text-right">Reorder Level</th>
-                  <th className="p-3.5 font-semibold text-right">Unit Cost</th>
+                  <th className="p-3.5 font-semibold text-right">CMP Unit Cost</th>
                   <th className="p-3.5 font-semibold">Stock Status</th>
+                  <th className="p-3.5 font-semibold">Workshop GL Sync</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EDF2F6]">
-                {SPARE_PARTS_STOCK.map((item) => (
-                  <tr key={item.sku} className="hover:bg-[#F6F8FA]">
-                    <td className="p-3.5 tabular-nums font-bold">{item.sku}</td>
-                    <td className="p-3.5 font-medium">{item.name}</td>
-                    <td className="p-3.5 tabular-nums">{item.bin}</td>
-                    <td className="p-3.5 text-right tabular-nums font-bold">{item.qty}</td>
-                    <td className="p-3.5 text-right tabular-nums">{item.reorderLevel}</td>
-                    <td className="p-3.5 text-right tabular-nums">{formatXaf(item.unitCostXaf, locale)}</td>
-                    <td className="p-3.5">
+                {erpStore.stockItems.map((item) => {
+                  const isLow = item.qtyOnHand <= item.reorderLevel;
+                  return (
+                    <tr key={item.sku} className="hover:bg-[#F6F8FA]">
+                      <td className="p-3.5 tabular-nums font-bold">{item.sku}</td>
+                      <td className="p-3.5 font-medium">{item.name}</td>
+                      <td className="p-3.5 tabular-nums">{item.branchId}</td>
+                      <td className="p-3.5 text-right tabular-nums font-bold">{item.qtyOnHand}</td>
+                      <td className="p-3.5 text-right tabular-nums">{item.reorderLevel}</td>
+                      <td className="p-3.5 text-right tabular-nums">{formatXaf(item.unitCostCmpXaf, locale)}</td>
+                      <td className="p-3.5">
+                        <StatusLabel
+                          tone={isLow ? 'warning' : 'success'}
+                          label={isLow ? 'Low Stock' : 'In Stock'}
+                        />
+                      </td>
+                      <td className="p-3.5">
+                        <button
+                          type="button"
+                          disabled={item.qtyOnHand <= 0}
+                          onClick={() => {
+                            const res = ErpUnifiedStore.issueSparePartsToWorkshop({
+                              sku: item.sku,
+                              qty: 1,
+                              vehiclePlate: 'CE-482-KT',
+                              branchId,
+                              valuationMethod: 'CMP',
+                              actorRole: roleCode,
+                            });
+                            if (res.ok) {
+                              setActionFeedback({
+                                tone: 'success',
+                                text: `Issued 1× ${item.sku} (${formatXaf(res.costXaf, locale)}) to Coach CE-482-KT — GL Journal ${res.journalNo} posted & Asset TCO updated.`,
+                              });
+                            } else {
+                              setActionFeedback({
+                                tone: 'danger',
+                                text: res.error || 'Insufficient stock.',
+                              });
+                            }
+                          }}
+                          className="erp-btn-secondary min-h-[36px] px-2.5 text-xs"
+                        >
+                          Issue 1 to Workshop
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="overflow-x-auto border border-[#D6DFE7] rounded-[8px] bg-white">
+            <div className="px-4 py-3 bg-[#F6F8FA] border-b border-[#D6DFE7] flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-[#172B3A]">
+                Live Supplier Bills &amp; 3-Way PO Matching Register ({erpStore.apBills.length})
+              </span>
+              <StatusLabel tone="info" label="Synced with M32 AP Ledger" />
+            </div>
+            <table className="w-full text-left text-xs sm:text-sm">
+              <thead className="bg-[#EDF2F6] text-[#465A69]">
+                <tr>
+                  <th className="p-3 font-semibold">Bill #</th>
+                  <th className="p-3 font-semibold">PO / Receipt</th>
+                  <th className="p-3 font-semibold">Vendor</th>
+                  <th className="p-3 font-semibold text-right">Billed TTC</th>
+                  <th className="p-3 font-semibold">3-Way Match</th>
+                  <th className="p-3 font-semibold">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EDF2F6]">
+                {erpStore.apBills.map((bill) => (
+                  <tr key={bill.id} className="hover:bg-[#F6F8FA]">
+                    <td className="p-3 tabular-nums font-bold text-[#17446B]">{bill.billNo}</td>
+                    <td className="p-3 tabular-nums">{bill.poRef} / {bill.receiptRef}</td>
+                    <td className="p-3 font-medium">{bill.vendorName}</td>
+                    <td className="p-3 text-right tabular-nums font-bold">{formatXaf(bill.totalTtcXaf, locale)}</td>
+                    <td className="p-3">
                       <StatusLabel
-                        tone={item.status === 'IN_STOCK' ? 'success' : 'warning'}
-                        label={item.status === 'IN_STOCK' ? 'In Stock' : 'Low Stock'}
+                        tone={bill.threeWayMatch === 'MATCHED' ? 'success' : 'danger'}
+                        label={bill.threeWayMatch.replace(/_/g, ' ')}
                       />
+                    </td>
+                    <td className="p-3">
+                      <StatusLabel tone={bill.status === 'PAID' ? 'success' : 'warning'} label={bill.status.replace(/_/g, ' ')} />
                     </td>
                   </tr>
                 ))}
@@ -2521,18 +2647,52 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
                   <th className="p-3.5 font-semibold">Subject</th>
                   <th className="p-3.5 font-semibold text-right">SLA Remaining</th>
                   <th className="p-3.5 font-semibold">Status</th>
+                  <th className="p-3.5 font-semibold">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EDF2F6]">
-                {SYNTHETIC_SUPPORT_CASES.map((cs) => (
-                  <tr key={cs.caseId}>
+                {erpStore.supportCases.map((cs) => (
+                  <tr key={cs.caseId} className="hover:bg-[#F6F8FA]">
                     <td className="p-3.5 tabular-nums font-bold">{cs.caseId}</td>
                     <td className="p-3.5 tabular-nums">{cs.branchId}</td>
                     <td className="p-3.5 tabular-nums">{cs.customerMask}</td>
                     <td className="p-3.5">{cs.category.replace(/_/g, ' ')}</td>
                     <td className="p-3.5 tabular-nums">{cs.subjectRef}</td>
                     <td className="p-3.5 text-right tabular-nums">{cs.slaHoursRemaining} h</td>
-                    <td className="p-3.5"><StatusLabel tone="warning" label={cs.status.replace(/_/g, ' ')} /></td>
+                    <td className="p-3.5">
+                      <StatusLabel
+                        tone={cs.status === 'RESOLVED' ? 'success' : cs.status === 'IN_REVIEW' ? 'info' : 'warning'}
+                        label={cs.status.replace(/_/g, ' ')}
+                      />
+                    </td>
+                    <td className="p-3.5 flex flex-wrap gap-1.5">
+                      {cs.status !== 'RESOLVED' && (
+                        <>
+                          {cs.status === 'OPEN' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                ErpUnifiedStore.updateSupportCaseStatus(cs.caseId, 'IN_REVIEW');
+                                setActionFeedback({ tone: 'success', text: `Case ${cs.caseId} moved to IN REVIEW.` });
+                              }}
+                              className="erp-btn-secondary min-h-[34px] px-2.5 text-xs"
+                            >
+                              Investigate
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              ErpUnifiedStore.updateSupportCaseStatus(cs.caseId, 'RESOLVED');
+                              setActionFeedback({ tone: 'success', text: `Case ${cs.caseId} resolved & synced to Customer Account notifications.` });
+                            }}
+                            className="erp-btn-primary min-h-[34px] px-2.5 text-xs"
+                          >
+                            Resolve
+                          </button>
+                        </>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

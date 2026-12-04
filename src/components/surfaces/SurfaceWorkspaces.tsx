@@ -92,6 +92,7 @@ import {
   LogisticsSeparatedWorkspace,
   CashierPosControlStrip,
 } from './DedicatedRoleWorkspaces';
+import { ErpUnifiedStore, useErpStore } from '../../store/ErpUnifiedStore';
 
 export type AppSurfaceId =
   | 'WEB-ERP'
@@ -131,6 +132,7 @@ export const AgencyPosSurface: React.FC<{
   onVerifyQr,
   onRecordAudit,
 }) => {
+  const store = useErpStore();
   const [posTab, setPosTab] = useState<'TICKETING' | 'PARCELS' | 'SHIFT_CLOSE'>('TICKETING');
   const [issuedPnr, setIssuedPnr] = useState<{ pnr: string; duplicate: boolean } | null>(null);
   const [issuedWaybill, setIssuedWaybill] = useState<{ wb: string; sender: string; recipient: string; dest: string; fee: number } | null>(null);
@@ -205,7 +207,7 @@ export const AgencyPosSurface: React.FC<{
 
   const blindCashCount = shiftCloseForm.values.blindCashCount;
 
-  const trip = SYNTHETIC_TRIPS.find((tr) => tr.id === selectedTripId) || SYNTHETIC_TRIPS[0];
+  const trip = store.trips.find((tr) => tr.id === selectedTripId) || store.trips[0];
   const branchName = SYNTHETIC_BRANCHES.find((b) => b.id === branchId)?.name || branchId;
   const parcelQuoteXaf = Math.max(1500, Math.round(1000 + Number(parcelWeightKg || 0) * 250));
   const changeXaf = cashTendered ? Math.max(0, Number(cashTendered) - trip.fareXaf) : 0;
@@ -309,7 +311,33 @@ export const AgencyPosSurface: React.FC<{
 
       const nextPnr = issuedPnr ? issuedPnr.pnr : `POS-${idem.slice(-5)}-CM`;
       const isDup = Boolean(issuedPnr);
-      setIssuedPnr({ pnr: nextPnr, duplicate: isDup });
+      let postedJNo = '';
+      if (!isDup) {
+        const createdBooking = ErpUnifiedStore.createBookingWithGlSync({
+          tripId: trip.id,
+          seats: [vals.seat],
+          tripType: 'ONE_WAY',
+          passengerName: vals.paxName.trim(),
+          passengerIdDoc: 'GUICHET-CNI-VERIFIED',
+          passengerPhone: vals.paxPhone.trim(),
+          emergencyContact: vals.paxPhone.trim(),
+          passengerTier: 'ADULT',
+          extraBags: 0,
+          promoCode: '',
+          loyaltyPointsRedeemed: 0,
+          subtotalXaf: trip.fareXaf,
+          discountXaf: 0,
+          totalPaidXaf: trip.fareXaf,
+          paymentMethod: 'CASH',
+          channel: 'AGENCY-POS',
+          branchId,
+          makerRole: roleCode,
+        });
+        postedJNo = createdBooking.postedJournalNo || '';
+        setIssuedPnr({ pnr: createdBooking.ticketRef, duplicate: false });
+      } else {
+        setIssuedPnr({ pnr: nextPnr, duplicate: true });
+      }
       onRecordAudit({
         eventKey: `AUD-${Date.now().toString().slice(-5)}`,
         actor: `${roleCode.toLowerCase()}.pos`,
@@ -322,7 +350,7 @@ export const AgencyPosSurface: React.FC<{
         tone: 'success',
         text: isDup
           ? `Duplicate receipt generated for ${nextPnr}.`
-          : `Issued ticket ${nextPnr} for seat ${vals.seat} (${formatXaf(trip.fareXaf, locale)}).`,
+          : `Issued ticket for seat ${vals.seat} (${formatXaf(trip.fareXaf, locale)}) — synced to Trip Manifest & General Ledger (${postedJNo}).`,
       });
     }, e);
   };
@@ -358,6 +386,16 @@ export const AgencyPosSurface: React.FC<{
           return;
         }
       }
+      ErpUnifiedStore.createParcelWithGlSync({
+        waybill: wb,
+        senderName: vals.senderName.trim(),
+        recipientName: vals.recipientName.trim(),
+        originBranchId: branchId,
+        destCity: vals.destCity,
+        weightKg: Number(vals.weightKg || 1),
+        feeXaf: quoteXaf,
+        actorRole: roleCode,
+      });
       onRecordAudit({
         eventKey: `AUD-${Date.now().toString().slice(-5)}`,
         actor: `${roleCode.toLowerCase()}.pos`,
@@ -375,7 +413,7 @@ export const AgencyPosSurface: React.FC<{
       });
       setPosBanner({
         tone: 'success',
-        text: `Waybill ${wb} recorded (${vals.weightKg} kg to ${vals.destCity}) · ${formatXaf(quoteXaf, locale)}.`,
+        text: `Waybill ${wb} recorded (${vals.weightKg} kg to ${vals.destCity}) · ${formatXaf(quoteXaf, locale)} — synced to Logistics & GL.`,
       });
       parcelForm.resetForm();
     }, e);
@@ -427,7 +465,7 @@ export const AgencyPosSurface: React.FC<{
             <div className="erp-panel p-5 space-y-4">
               <h2 className="text-base font-bold text-[#172B3A]">1. Select Departure & Seat</h2>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                {SYNTHETIC_TRIPS.map((tr) => (
+                {store.trips.map((tr) => (
                   <button
                     key={tr.id}
                     type="button"
@@ -792,6 +830,47 @@ export const AgencyPosSurface: React.FC<{
                     return;
                   }
                 }
+                const countedNum = Number(vals.blindCashCount || 0);
+                const varianceNum = countedNum - expectedShiftCashXaf;
+                const today = new Date().toISOString().slice(0, 10);
+                const jNo = `CA-POS-${Date.now().toString().slice(-4)}`;
+                ErpUnifiedStore.postJournal({
+                  id: `JRN-POSCL-${Date.now()}`,
+                  journalNo: jNo,
+                  journalCode: 'CA',
+                  postingDate: today,
+                  periodCode: today.slice(0, 7),
+                  branchId,
+                  sourceModule: 'M33-POS-SHIFT',
+                  sourceDocRef: `SHIFT-${branchId}-${today}`,
+                  description: `Clôture caisse aveugle ${branchId} (${countedNum.toLocaleString('fr-FR')} XAF · Écart ${varianceNum.toLocaleString('fr-FR')})`,
+                  status: 'POSTED',
+                  makerName: roleCode,
+                  approverName: 'POS-BLIND-CLOSE',
+                  hashDigest: `SHF${Date.now().toString(16)}`,
+                  lines: [
+                    { id: `SL-${Date.now()}-1`, accountCode: '571100', label: `Remise coffre clôture guichet ${branchId}`, debitXaf: countedNum, creditXaf: 0, costCenter: 'CC-TERMINALS', branchId },
+                    { id: `SL-${Date.now()}-2`, accountCode: '585100', label: `Virements internes espèces guichet`, debitXaf: 0, creditXaf: countedNum, costCenter: 'CC-TREASURY', branchId },
+                  ],
+                });
+                ErpUnifiedStore.update((prev) => ({
+                  ...prev,
+                  shiftHandovers: [
+                    {
+                      id: `SHF-${Date.now().toString().slice(-4)}`,
+                      cashierRole: roleCode,
+                      branchId,
+                      shiftCode: `SHIFT-${today}`,
+                      cashSalesXaf: expectedShiftCashXaf,
+                      momoSalesXaf: 0,
+                      countedCashXaf: countedNum,
+                      varianceXaf: varianceNum,
+                      handedOverAtIso: new Date().toISOString(),
+                      postedJournalNo: jNo,
+                    },
+                    ...prev.shiftHandovers,
+                  ],
+                }));
                 setShiftClosed(true);
                 onRecordAudit({
                   eventKey: `AUD-${Date.now().toString().slice(-5)}`,
@@ -803,7 +882,7 @@ export const AgencyPosSurface: React.FC<{
                 });
                 setPosBanner({
                   tone: 'success',
-                  text: `Shift count submitted (${formatXaf(Number(vals.blindCashCount), locale)}). Branch Manager review required for reconciliation.`,
+                  text: `Shift count submitted (${formatXaf(countedNum, locale)}) and posted to Treasury/GL (${jNo}).`,
                 });
               });
             }}
@@ -860,6 +939,7 @@ export const PublicWebAndCustomerSurface: React.FC<{
   onOpenClientAccount,
   onRecordAudit,
 }) => {
+  const store = useErpStore();
   const pages = mode === 'PUBLIC-WEB' ? SPEC_DATA.publicPages : SPEC_DATA.accountPages;
   const [internalRoute, setInternalRoute] = useState<string>(
     initialVerifyRef ? '/tickets/verify' : (pages[0]?.route || '/')
@@ -966,14 +1046,14 @@ export const PublicWebAndCustomerSurface: React.FC<{
     setSurfaceFeedback(null);
   }, [mode, pages, initialVerifyRef, initialVerifyType]);
 
-  const filteredTrips = SYNTHETIC_TRIPS.filter((tr) => {
+  const filteredTrips = store.trips.filter((tr) => {
     const oOk = !originFilter || tr.originCity.toLowerCase().includes(originFilter.toLowerCase());
     const dOk = !destFilter || tr.destCity.toLowerCase().includes(destFilter.toLowerCase());
     return oOk && dOk;
   });
 
   const normalizedTrackRef = trackRef.trim().toUpperCase();
-  const syntheticTrackedParcel = SYNTHETIC_PARCELS.find(
+  const syntheticTrackedParcel = store.parcels.find(
     (p) => p.waybill.toUpperCase() === normalizedTrackRef
   );
   const dynamicParcelFallback =
@@ -1024,7 +1104,7 @@ export const PublicWebAndCustomerSurface: React.FC<{
         ]
       : PARCEL_TIMELINES['WB-YAO-88412']);
   const verifiedRecord = lookupVerificationRecord(ticketVerifyInput, verifyDocTypeHint);
-  const activeBookingTrip = SYNTHETIC_TRIPS.find((tItem) => tItem.id === bookingTripId) || null;
+  const activeBookingTrip = store.trips.find((tItem) => tItem.id === bookingTripId) || null;
 
   const handleCheckoutTest = async (provider: string) => {
     const pspCode = provider === 'MTN MoMo' ? 'MOMO_MTN' : 'ORANGE_MONEY';
@@ -1086,7 +1166,7 @@ export const PublicWebAndCustomerSurface: React.FC<{
     <div className="space-y-5 sm:space-y-6 pb-20 md:pb-0">
       {/* Transport Portal Hero Section & Search Bar */}
       <div className="erp-panel overflow-hidden border border-[#D6DFE7]">
-        <div className="bg-[#0B1C2E] text-white p-4 sm:p-6 lg:p-8 space-y-5 sm:space-y-6">
+        <div className="bg-[#123653] text-white p-4 sm:p-6 lg:p-8 space-y-5 sm:space-y-6">
           {mode === 'PUBLIC-WEB' ? (
             <>
               {/* Split Architectural Hero Stage */}
@@ -1458,11 +1538,11 @@ export const PublicWebAndCustomerSurface: React.FC<{
             <span>My Sent & Received Parcels</span>
           </h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {SYNTHETIC_PARCELS.map((p) => (
+            {store.parcels.map((p) => (
               <div key={p.waybill} className="erp-panel-muted p-4 space-y-2 flex items-start justify-between gap-3">
                 <div className="space-y-1">
                   <div className="font-bold tabular-nums text-[#172B3A]">{p.waybill}</div>
-                  <div className="text-xs text-[#465A69]">{p.originBranchId} → {p.destCity} ({p.weightKg} kg)</div>
+                  <div className="text-xs text-[#465A69]">{p.originBranchId} → {p.destCity} ({p.weightKg} kg) · Bay {p.bayBinCode}</div>
                   <div><StatusLabel tone="info" label={p.status.replace(/_/g, ' ')} /></div>
                   <button
                     type="button"
@@ -1495,26 +1575,65 @@ export const PublicWebAndCustomerSurface: React.FC<{
         <div className="erp-panel p-5 space-y-4 text-sm max-w-2xl">
           <h2 className="text-lg font-bold text-[#172B3A] inline-flex items-center gap-2">
             <Award className="w-5 h-5 text-[#7A4600]" aria-hidden="true" />
-            <span>Loyalty Points & Travel Rewards</span>
+            <span>Loyalty Points &amp; Travel Rewards</span>
           </h2>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 erp-panel-muted p-4">
-            <div><span className="text-xs text-[#465A69] block">Available Points</span><strong className="text-lg tabular-nums text-[#17446B]">1,450 pts</strong></div>
-            <div><span className="text-xs text-[#465A69] block">Membership Tier</span><strong>Gold Traveler</strong></div>
-            <div><span className="text-xs text-[#465A69] block">Next Reward</span><strong>VIP Upgrade (1,500 pts)</strong></div>
+            <div>
+              <span className="text-xs text-[#465A69] block">Available Points (Live)</span>
+              <strong className="text-lg tabular-nums text-[#17446B]">
+                {store.customerLoyaltyPoints.toLocaleString('fr-FR')} pts
+              </strong>
+            </div>
+            <div>
+              <span className="text-xs text-[#465A69] block">Membership Tier</span>
+              <strong>{store.customerLoyaltyPoints >= 2000 ? 'Gold VIP Traveler' : 'Silver Traveler'}</strong>
+            </div>
+            <div>
+              <span className="text-xs text-[#465A69] block">Redemption Rate</span>
+              <strong>500 pts = 1 500 XAF Voucher</strong>
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={() =>
-              setSurfaceFeedback({
-                tone: 'success',
-                text: 'Loyalty pass points applied to your next Yaoundé–Douala VIP trip.',
-              })
-            }
-            className="erp-btn-primary inline-flex items-center gap-2"
-          >
-            <Award className="w-4 h-4" aria-hidden="true" />
-            <span>Redeem Points for Voucher</span>
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={store.customerLoyaltyPoints < 500}
+              onClick={() => {
+                const res = ErpUnifiedStore.redeemLoyaltyVoucher(500, 1500);
+                if (!res.ok) {
+                  setSurfaceFeedback({ tone: 'warning', text: res.error || 'Insufficient points.' });
+                  return;
+                }
+                setSurfaceFeedback({
+                  tone: 'success',
+                  text: `Voucher ${res.code} (-1 500 XAF) issued! Enter it in Checkout Promo Code or click Use in Checkout.`,
+                });
+              }}
+              className="erp-btn-primary inline-flex items-center gap-2"
+            >
+              <Award className="w-4 h-4" aria-hidden="true" />
+              <span>Redeem 500 pts for 1 500 XAF Voucher</span>
+            </button>
+          </div>
+          {store.loyaltyVouchers.length > 0 && (
+            <div className="space-y-2 pt-2 border-t border-[#EDF2F6]">
+              <div className="text-xs font-bold text-[#465A69] uppercase">My Active Vouchers</div>
+              {store.loyaltyVouchers.map((v) => (
+                <div key={v.code} className="erp-panel-muted p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div>
+                    <span className="font-mono font-bold text-[#17446B]">{v.code}</span>
+                    <span className="text-[#465A69] ml-2">(-{formatXaf(v.discountXaf, locale)})</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => navigateSurfaceRoute('/checkout')}
+                    className="erp-btn-secondary min-h-[32px] px-3 text-xs"
+                  >
+                    Use in Checkout
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       ) : selectedRoute === '/account/profile' ? (
         <div className="erp-panel p-5 space-y-4 text-sm max-w-2xl">
@@ -1587,17 +1706,39 @@ export const PublicWebAndCustomerSurface: React.FC<{
         <div className="erp-panel p-5 space-y-3 text-sm max-w-2xl">
           <h2 className="text-lg font-bold text-[#172B3A] inline-flex items-center gap-2">
             <Bell className="w-5 h-5 text-[#17446B]" aria-hidden="true" />
-            <span>Trip & Parcel Notifications</span>
+            <span>Live Trip, Parcel &amp; Support Notifications</span>
           </h2>
           <div className="space-y-2">
-            <div className="erp-panel-muted p-3.5">
-              <div className="font-bold text-[#172B3A]">Gate Boarding Open — CM-104-VIP</div>
-              <div className="text-xs text-[#465A69]">Coach CE-482-KT departs Yaoundé Mvan Platform 2 at 08:00. Present QR ticket TRP-1042-CM.</div>
-            </div>
-            <div className="erp-panel-muted p-3.5">
-              <div className="font-bold text-[#172B3A]">Parcel WB-YAO-88412 Passed Édéa Checkpoint</div>
-              <div className="text-xs text-[#465A69]">Estimated arrival at Douala Akwa Hub today at 12:15.</div>
-            </div>
+            {store.bookings.slice(0, 3).map((bk) => (
+              <div key={bk.id} className="erp-panel-muted p-3.5">
+                <div className="font-bold text-[#172B3A]">
+                  Ticket {bk.ticketRef} — {bk.status.replace(/_/g, ' ')} ({bk.tripCode})
+                </div>
+                <div className="text-xs text-[#465A69]">
+                  {bk.routeLabel} · Seat(s) {bk.seats.join(', ')} · Paid {formatXaf(bk.totalPaidXaf, locale)} ({bk.paymentMethod})
+                </div>
+              </div>
+            ))}
+            {store.parcels.slice(0, 2).map((p) => (
+              <div key={p.waybill} className="erp-panel-muted p-3.5">
+                <div className="font-bold text-[#172B3A]">
+                  Parcel {p.waybill} — {p.status.replace(/_/g, ' ')}
+                </div>
+                <div className="text-xs text-[#465A69]">
+                  {p.originBranchId} → {p.destCity} · Staging {p.bayBinCode} · {p.weightKg} kg
+                </div>
+              </div>
+            ))}
+            {store.supportCases.slice(0, 2).map((cs) => (
+              <div key={cs.caseId} className="erp-panel-muted p-3.5">
+                <div className="font-bold text-[#172B3A]">
+                  Support Case {cs.caseId} — {cs.status.replace(/_/g, ' ')}
+                </div>
+                <div className="text-xs text-[#465A69]">
+                  {cs.subjectRef} · SLA {cs.slaHoursRemaining}h remaining
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       ) : selectedRoute === '/checkout' || selectedRoute === '/payment/status/:reference' || selectedRoute === '/travel/:tripId/seats' ? (
@@ -1691,15 +1832,24 @@ export const PublicWebAndCustomerSurface: React.FC<{
                     return;
                   }
                 }
+                const createdCase = ErpUnifiedStore.submitSupportCase({
+                  branchId: 'BR-YAO-01',
+                  customerMask: profileForm.values.phone || '+237 677****10',
+                  category: 'TICKET_REFUND',
+                  subjectRef: vals.message.trim().slice(0, 80),
+                });
                 onRecordAudit({
                   eventKey: `AUD-${Date.now().toString().slice(-5)}`,
                   actor: mode === 'PUBLIC-WEB' ? 'guest.public' : 'customer.pwa',
                   role: mode === 'PUBLIC-WEB' ? 'PUBLIC' : 'CUSTOMER',
                   command: 'support.case.submit',
                   decision: 'ALLOW',
-                  reason: 'CASE_OPENED',
+                  reason: createdCase.caseId,
                 });
-                setSurfaceFeedback({ tone: 'success', text: 'Your support inquiry has been received by our customer care team.' });
+                setSurfaceFeedback({
+                  tone: 'success',
+                  text: `Support ticket ${createdCase.caseId} opened — now live in Customer Support Desk (M41).`,
+                });
                 supportForm.resetForm();
               });
             }}
@@ -1757,11 +1907,14 @@ export const PublicWebAndCustomerSurface: React.FC<{
                         </span>
                         <button
                           type="button"
-                          onClick={() => setBookingTripId(tr.id)}
+                          onClick={() => {
+                            setBookingTripId(tr.id);
+                            navigateSurfaceRoute('/checkout');
+                          }}
                           className="erp-btn-primary w-full sm:w-auto min-h-[44px] py-2 px-4 text-xs inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
                         >
                           <Armchair className="w-4 h-4 shrink-0" aria-hidden="true" />
-                          <span>Select Seat &amp; Book</span>
+                          <span>Select Seat &amp; Checkout</span>
                         </button>
                       </div>
                     </div>
@@ -2337,6 +2490,7 @@ export const FieldRoleSurface: React.FC<{
     backendStatus,
     onSyncDraft: onSaveDraft,
   });
+  const fieldStore = useErpStore();
 
   return (
     <div className="space-y-6">
@@ -2386,7 +2540,7 @@ export const FieldRoleSurface: React.FC<{
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 text-sm">
             <div className="erp-panel p-5 space-y-3">
               <h2 className="text-base font-bold text-[#172B3A]">Assigned Departures &amp; Gate Clearance</h2>
-              {SYNTHETIC_TRIPS.map((tr) => (
+              {fieldStore.trips.map((tr) => (
                 <div key={tr.id} className="erp-panel-muted p-4 flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <div className="font-bold text-[#172B3A]">{tr.tripCode} · {tr.originCity} → {tr.destCity}</div>

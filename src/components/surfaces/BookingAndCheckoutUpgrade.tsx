@@ -103,19 +103,24 @@ export const EnhancedCheckoutPanel: React.FC<EnhancedCheckoutPanelProps> = ({
     const bagsTotal = extraBags * 2500;
     const subtotal = seatsTotal + bagsTotal;
     const promoUpper = promoCode.trim().toUpperCase();
+    const matchedVoucher = store.loyaltyVouchers.find(
+      (v) => !v.used && v.code.toUpperCase() === promoUpper
+    );
     const promoDiscount =
       promoUpper === 'VIP10'
         ? Math.round(subtotal * 0.1)
         : promoUpper === 'CAM2026'
           ? Math.min(2000, subtotal)
-          : 0;
+          : matchedVoucher
+            ? Math.min(matchedVoucher.discountXaf, subtotal)
+            : 0;
     const pointsToUse = redeemPoints ? Math.min(store.customerLoyaltyPoints, 1000) : 0;
     const pointsDiscount = pointsToUse; // 1 pt = 1 XAF
     const discount = Math.min(subtotal, promoDiscount + pointsDiscount);
     const total = Math.max(0, subtotal - discount);
     const vatIncluded = Math.round((total * 0.1925) / 1.1925);
-    return { seatsTotal, bagsTotal, subtotal, promoDiscount, pointsToUse, discount, total, vatIncluded };
-  }, [trip.fareXaf, tier, selectedSeats.length, tripType, extraBags, promoCode, redeemPoints, store.customerLoyaltyPoints]);
+    return { seatsTotal, bagsTotal, subtotal, promoDiscount, pointsToUse, discount, total, vatIncluded, matchedVoucherCode: matchedVoucher?.code };
+  }, [trip.fareXaf, tier, selectedSeats.length, tripType, extraBags, promoCode, redeemPoints, store.customerLoyaltyPoints, store.loyaltyVouchers]);
 
   const handleInitiatePayment = (provider: 'MTN_MOMO' | 'ORANGE_MONEY') => {
     if (holdSecondsLeft === 0) {

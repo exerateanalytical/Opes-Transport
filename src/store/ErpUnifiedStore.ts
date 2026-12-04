@@ -14,8 +14,10 @@ import {
 import {
   EmployeeRecord,
   ParcelRecord,
+  SupportCaseRecord,
   SYNTHETIC_EMPLOYEES,
   SYNTHETIC_PARCELS,
+  SYNTHETIC_SUPPORT_CASES,
   SYNTHETIC_TRIPS,
   SYNTHETIC_WORK_ORDERS,
   TripRecord,
@@ -536,6 +538,8 @@ export interface ErpUnifiedState {
   hostessLogs: HostessServiceLog[];
   receptionistLogs: ReceptionistEntry[];
   shiftHandovers: ShiftHandoverRecord[];
+  supportCases: SupportCaseRecord[];
+  loyaltyVouchers: { code: string; discountXaf: number; issuedAtIso: string; used: boolean }[];
   customerLoyaltyPoints: number;
 }
 
@@ -946,8 +950,11 @@ class ErpUnifiedStoreManager {
         },
       ],
       shiftHandovers: [],
+      supportCases: SYNTHETIC_SUPPORT_CASES.map((c) => ({ ...c })),
+      loyaltyVouchers: [],
       customerLoyaltyPoints: 2450,
     };
+    this.syncBudgetAlerts();
   }
 
   private emit(): void {
@@ -1288,6 +1295,224 @@ class ErpUnifiedStoreManager {
     );
 
     return { ok: true, costXaf: issueCostXaf, journalNo };
+  }
+
+  // Cross-module helper: POS / Logistics Parcel Creation → Updates store.parcels + Auto-posts Freight Revenue to GL
+  createParcelWithGlSync(params: {
+    waybill: string;
+    senderName: string;
+    senderPhone?: string;
+    recipientName: string;
+    recipientPhone?: string;
+    originBranchId: string;
+    destCity: string;
+    weightKg: number;
+    feeXaf: number;
+    codAmountXaf?: number;
+    actorRole: string;
+  }): ExtendedParcelRecord {
+    const today = new Date().toISOString().slice(0, 10);
+    const vatXaf = Math.round((params.feeXaf * 0.1925) / 1.1925);
+    const htXaf = Math.max(0, params.feeXaf - vatXaf);
+    const parcel: ExtendedParcelRecord = {
+      waybill: params.waybill,
+      originBranchId: params.originBranchId,
+      destCity: params.destCity,
+      senderName: params.senderName,
+      senderPhone: params.senderPhone || '+237 677 00 00 01',
+      recipientName: params.recipientName,
+      recipientPhone: params.recipientPhone || '+237 699 00 00 02',
+      weightKg: params.weightKg,
+      feeXaf: params.feeXaf,
+      status: 'ACCEPTED',
+      bayBinCode: `BAY-A-0${(this.state.parcels.length % 9) + 1}`,
+      codAmountXaf: params.codAmountXaf || 0,
+      codCollected: false,
+      podOtp: String(1000 + Math.floor(Math.random() * 8999)),
+      assignedTruck: 'CE-482-KT',
+    };
+
+    this.update((prev) => ({
+      ...prev,
+      parcels: [parcel, ...prev.parcels],
+    }));
+
+    this.postJournal({
+      id: `JRN-PRCL-${Date.now()}`,
+      journalNo: `VE-COL-${Date.now().toString().slice(-4)}`,
+      journalCode: 'VE',
+      postingDate: today,
+      periodCode: today.slice(0, 7),
+      branchId: params.originBranchId,
+      sourceModule: 'M16-PARCELS',
+      sourceDocRef: params.waybill,
+      description: `Expédition colis ${params.waybill} (${params.weightKg} kg → ${params.destCity})`,
+      status: 'POSTED',
+      makerName: params.actorRole,
+      approverName: 'POS-AUTO-GL',
+      hashDigest: `PRCL${Date.now().toString(16)}`,
+      lines: [
+        {
+          id: `PL-${Date.now()}-1`,
+          accountCode: '571100',
+          label: `Encaissement fret colis ${params.waybill}`,
+          debitXaf: params.feeXaf,
+          creditXaf: 0,
+          costCenter: 'CC-CARGO',
+          branchId: params.originBranchId,
+        },
+        {
+          id: `PL-${Date.now()}-2`,
+          accountCode: '706200',
+          label: `Recette messagerie & colis ${params.destCity}`,
+          debitXaf: 0,
+          creditXaf: htXaf,
+          costCenter: 'CC-CARGO',
+          branchId: params.originBranchId,
+        },
+        {
+          id: `PL-${Date.now()}-3`,
+          accountCode: '443100',
+          label: `TVA collectée 19.25% sur ${params.waybill}`,
+          debitXaf: 0,
+          creditXaf: vatXaf,
+          costCenter: 'CC-TREASURY',
+          branchId: params.originBranchId,
+        },
+      ],
+    });
+
+    return parcel;
+  }
+
+  // Cross-module helper: Customer Support / Public Inquiry → Visible immediately in M41 Support Desk
+  submitSupportCase(params: {
+    branchId: string;
+    customerMask: string;
+    category: SupportCaseRecord['category'];
+    subjectRef: string;
+  }): SupportCaseRecord {
+    const nextCase: SupportCaseRecord = {
+      caseId: `CAS-2026-${Date.now().toString().slice(-4)}`,
+      branchId: params.branchId,
+      customerMask: params.customerMask,
+      category: params.category,
+      subjectRef: params.subjectRef,
+      slaHoursRemaining: 4,
+      status: 'OPEN',
+    };
+    this.update((prev) => ({
+      ...prev,
+      supportCases: [nextCase, ...prev.supportCases],
+    }));
+    return nextCase;
+  }
+
+  // Cross-module helper: Customer Loyalty Points → Live Voucher usable in Checkout
+  redeemLoyaltyVoucher(pointsCost = 500, discountXaf = 1500): { ok: boolean; code?: string; error?: string } {
+    if (this.state.customerLoyaltyPoints < pointsCost) {
+      return { ok: false, error: `Solde insuffisant (${this.state.customerLoyaltyPoints} pts disponibles).` };
+    }
+    const code = `LOYALTY-${Date.now().toString().slice(-4)}`;
+    this.update((prev) => ({
+      ...prev,
+      customerLoyaltyPoints: prev.customerLoyaltyPoints - pointsCost,
+      loyaltyVouchers: [
+        { code, discountXaf, issuedAtIso: new Date().toISOString(), used: false },
+        ...prev.loyaltyVouchers,
+      ],
+    }));
+    return { ok: true, code };
+  }
+
+  // Cross-module helper: Employee Self-Service Clock-In / Clock-Out → Syncs to M30 Attendance
+  clockEmployeeAttendance(params: {
+    empCode: string;
+    empName: string;
+    branchId: string;
+    action: 'CHECK_IN' | 'CHECK_OUT';
+  }): AttendanceRecord {
+    const now = new Date();
+    const today = now.toISOString().slice(0, 10);
+    const hhmm = now.toTimeString().slice(0, 5);
+    const existing = this.state.attendanceRecords.find(
+      (a) => a.empCode === params.empCode && a.date === today
+    );
+    if (existing) {
+      const updated: AttendanceRecord = {
+        ...existing,
+        clockOut: params.action === 'CHECK_OUT' ? hhmm : existing.clockOut,
+        status: 'PRESENT',
+      };
+      this.update((prev) => ({
+        ...prev,
+        attendanceRecords: prev.attendanceRecords.map((a) => (a.id === existing.id ? updated : a)),
+      }));
+      return updated;
+    }
+    const created: AttendanceRecord = {
+      id: `ATT-${Date.now().toString().slice(-5)}`,
+      empCode: params.empCode,
+      empName: params.empName,
+      branchId: params.branchId,
+      date: today,
+      shiftLabel: 'Shift Jour 07:00–16:00',
+      clockIn: hhmm,
+      clockOut: params.action === 'CHECK_OUT' ? hhmm : '—',
+      overtimeHrs: 0,
+      status: 'PRESENT',
+    };
+    this.update((prev) => ({
+      ...prev,
+      attendanceRecords: [created, ...prev.attendanceRecords],
+    }));
+    return created;
+  }
+
+  // Cross-module helper: M18-M20 Custody / Warehouse Bin scan → Updates store.parcels live
+  updateParcelCustody(
+    waybill: string,
+    bayBinCode: string,
+    status: ExtendedParcelRecord['status'] = 'IN_TRANSIT'
+  ) {
+    this.update((prev) => ({
+      ...prev,
+      parcels: prev.parcels.map((p) =>
+        p.waybill === waybill ? { ...p, bayBinCode, status } : p
+      ),
+    }));
+  }
+
+  // Cross-module helper: M25/M26 Workshop Safety Release → Clears work order AND unlocks matching coach trips
+  releaseWorkOrderSafety(workOrderId: string): { vehiclePlate?: string } {
+    const target = this.state.workOrders.find((wo) => wo.id === workOrderId);
+    if (!target) return {};
+    this.update((prev) => ({
+      ...prev,
+      workOrders: prev.workOrders.map((wo) =>
+        wo.id === workOrderId
+          ? { ...wo, status: 'RELEASED', safetyReleasedForDispatch: true }
+          : wo
+      ),
+      trips: prev.trips.map((tr) =>
+        tr.vehiclePlate === target.vehiclePlate
+          ? { ...tr, safetyCleared: true }
+          : tr
+      ),
+    }));
+    return { vehiclePlate: target.vehiclePlate };
+  }
+
+  // Cross-module helper: M41 Support Desk status progression → Syncs back to Customer Notifications & Support
+  updateSupportCaseStatus(caseId: string, status: SupportCaseRecord['status']) {
+    this.update((prev) => ({
+      ...prev,
+      supportCases: prev.supportCases.map((c) =>
+        c.caseId === caseId
+          ? { ...c, status, slaHoursRemaining: status === 'RESOLVED' ? 0 : c.slaHoursRemaining }
+          : c
+      ),
+    }));
   }
 }
 
