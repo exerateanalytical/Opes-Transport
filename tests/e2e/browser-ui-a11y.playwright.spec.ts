@@ -57,11 +57,12 @@ test.describe('CamTransport ERP UI, RBAC Workspaces, Offline Gates & WCAG 2.1 AA
     await page.getByLabel(/Cash Counted in Drawer/i).fill('285000');
     await expect(page.getByRole('button', { name: /Submit Shift Cash Count/i })).toBeDisabled();
 
-    // Restore online state and inspect Public Portal with protected parcel contact details
+    // Restore online state and inspect Public Portal with Hero, Client Account CTA, Footer, and protected parcel contact details
     await page.context().setOffline(false);
     await roleSelect.selectOption('PUBLIC');
-    await expect(page.getByRole('heading', { name: /CamTransport Interurbain/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Precision Interurban Travel/i })).toBeVisible();
     await expect(page.getByText('Protected')).toBeVisible();
+    await expect(page.getByRole('contentinfo')).toBeVisible();
 
     const a11yPublic = await new AxeBuilder({ page })
       .withTags(['wcag2a', 'wcag2aa'])
@@ -70,8 +71,8 @@ test.describe('CamTransport ERP UI, RBAC Workspaces, Offline Gates & WCAG 2.1 AA
       a11yPublic.violations.filter((v) => v.impact === 'critical' || v.impact === 'serious')
     ).toEqual([]);
 
-    // Verify Customer Desktop Account has dedicated client sidebar and isolated customer views
-    await roleSelect.selectOption('CUSTOMER');
+    // Verify clicking Client Account on Public Portal opens Customer Desktop Account with client sidebar
+    await page.getByRole('button', { name: 'Client Account' }).first().click();
     const clientNav = page.getByRole('navigation', { name: 'Client account navigation' });
     await expect(clientNav).toBeVisible();
     await clientNav.getByRole('button', { name: 'My bookings' }).click();

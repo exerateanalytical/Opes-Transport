@@ -632,15 +632,15 @@ export const UniversalAppShell: React.FC = () => {
 
         <OfflineGateBanner isOffline={isOffline} locale={locale} lastSyncIso={lastSyncIso} />
 
-        <header className="min-h-[76px] bg-white border-b border-[#D6DFE7] px-4 sm:px-6 py-2 flex items-center justify-between gap-3 sticky top-0 z-30 no-print">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="min-h-[60px] lg:min-h-[76px] bg-white border-b border-[#D6DFE7] px-3 sm:px-6 py-2 flex items-center justify-between gap-2 sm:gap-3 sticky top-0 z-30 no-print">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             {showAnySidebar && (
               <>
                 <button
                   type="button"
                   onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
                   aria-label="Toggle navigation drawer"
-                  className="lg:hidden min-h-[44px] min-w-[44px] flex items-center justify-center border border-[#D6DFE7] rounded-[6px]"
+                  className="lg:hidden min-h-[44px] min-w-[44px] flex items-center justify-center border border-[#D6DFE7] rounded-[6px] shrink-0"
                 >
                   {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
                 </button>
@@ -649,7 +649,7 @@ export const UniversalAppShell: React.FC = () => {
                   type="button"
                   onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
                   aria-label="Collapse sidebar"
-                  className="hidden lg:flex min-h-[44px] min-w-[44px] items-center justify-center border border-[#D6DFE7] rounded-[6px] hover:bg-[#EDF2F6]"
+                  className="hidden lg:flex min-h-[44px] min-w-[44px] items-center justify-center border border-[#D6DFE7] rounded-[6px] hover:bg-[#EDF2F6] shrink-0"
                 >
                   {sidebarCollapsed ? <PanelLeftOpen className="w-5 h-5" /> : <PanelLeftClose className="w-5 h-5" />}
                 </button>
@@ -659,10 +659,10 @@ export const UniversalAppShell: React.FC = () => {
             <button
               type="button"
               onClick={() => setRoute({ kind: 'ROLE_HOME' })}
-              className="text-xl font-bold text-[#172B3A] whitespace-nowrap shrink-0 text-left inline-flex items-center gap-2"
+              className="text-base sm:text-xl font-bold text-[#172B3A] whitespace-nowrap truncate max-w-[140px] sm:max-w-none text-left inline-flex items-center gap-1.5 sm:gap-2"
             >
-              <Bus className="w-6 h-6 text-[#17446B]" aria-hidden="true" />
-              <span>{t(locale, 'appName')}</span>
+              <Bus className="w-5 h-5 sm:w-6 sm:h-6 text-[#17446B] shrink-0" aria-hidden="true" />
+              <span className="truncate">{t(locale, 'appName')}</span>
             </button>
           </div>
 
@@ -685,12 +685,12 @@ export const UniversalAppShell: React.FC = () => {
             })}
           </nav>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <select
               aria-label={t(locale, 'actingRole')}
               value={roleCode}
               onChange={(e) => handleRoleSwitch(e.target.value)}
-              className="erp-input text-sm font-semibold max-w-[165px] sm:max-w-[205px]"
+              className="erp-input text-xs sm:text-sm font-semibold max-w-[118px] sm:max-w-[195px] px-2 sm:px-3"
             >
               {SPEC_DATA.roleWorkspaces.map((rw) => (
                 <option key={rw.role} value={rw.role}>
@@ -717,7 +717,7 @@ export const UniversalAppShell: React.FC = () => {
               onClick={() => setLetterheadModalOpen(true)}
               aria-label="Configure agency letterhead and stamp"
               title="Agency Letterhead & Stamp"
-              className="erp-btn-secondary px-3 text-sm inline-flex items-center gap-1.5"
+              className="hidden md:inline-flex erp-btn-secondary px-3 text-sm items-center gap-1.5"
             >
               <Stamp className="w-4 h-4 text-[#17446B]" aria-hidden="true" />
               <span className="hidden 2xl:inline">Letterhead</span>
@@ -727,9 +727,9 @@ export const UniversalAppShell: React.FC = () => {
               type="button"
               onClick={() => setLocale(locale === 'fr-CM' ? 'en-CM' : 'fr-CM')}
               aria-label="Switch language FR/EN"
-              className="erp-btn-secondary px-3 text-sm tabular-nums inline-flex items-center gap-1.5"
+              className="erp-btn-secondary px-2.5 sm:px-3 text-xs sm:text-sm tabular-nums inline-flex items-center gap-1"
             >
-              <Languages className="w-4 h-4" aria-hidden="true" />
+              <Languages className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>{locale === 'fr-CM' ? 'FR' : 'EN'}</span>
             </button>
 
@@ -845,9 +845,9 @@ export const UniversalAppShell: React.FC = () => {
             </div>
           )}
 
-          <main id="main-content" className="flex-1 min-w-0 p-4 sm:p-6">
-            <div className="max-w-[1440px] mx-auto space-y-6">
-              <div className="lg:hidden flex flex-wrap gap-2 no-print">
+          <main id="main-content" className="flex-1 min-w-0 p-3 sm:p-5 lg:p-6">
+            <div className="max-w-[1440px] mx-auto space-y-4 sm:space-y-6">
+              <div className="lg:hidden flex items-center gap-2 overflow-x-auto pb-1 no-print">
                 {surfaceLinks.map((lnk) => {
                   const Icon = lnk.Icon;
                   return (
@@ -857,9 +857,9 @@ export const UniversalAppShell: React.FC = () => {
                       onClick={lnk.onClick}
                       className={`${
                         lnk.active ? 'erp-btn-primary' : 'erp-btn-secondary'
-                      } text-sm inline-flex items-center gap-1.5`}
+                      } text-xs sm:text-sm min-h-[44px] px-3 py-2 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0`}
                     >
-                      <Icon className="w-4 h-4" aria-hidden="true" />
+                      <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
                       <span>{lnk.label}</span>
                     </button>
                   );
@@ -938,6 +938,7 @@ export const UniversalAppShell: React.FC = () => {
                     initialVerifyType={verifyLookup?.type}
                     activeAccountRoute={route.surface === 'CUSTOMER-PWA' ? customerRoute : undefined}
                     onChangeAccountRoute={route.surface === 'CUSTOMER-PWA' ? setCustomerRoute : undefined}
+                    onOpenClientAccount={() => handleRoleSwitch('CUSTOMER')}
                     onRecordAudit={recordAudit}
                   />
                 )}

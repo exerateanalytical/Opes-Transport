@@ -65,7 +65,15 @@ import {
   Bell,
   QrCode,
   UserCheck,
+  PhoneCall,
+  Mail,
+  Cpu,
+  Compass,
+  Wifi,
 } from 'lucide-react';
+import heroVipCoachImg from '../../assets/images/hero_vip_coach_1796374357849.jpg';
+import techDispatchHubImg from '../../assets/images/tech_dispatch_hub_1796374358787.jpg';
+import vipCabinInteriorImg from '../../assets/images/vip_cabin_interior_1796374359722.jpg';
 
 export type AppSurfaceId =
   | 'WEB-ERP'
@@ -641,6 +649,7 @@ export const PublicWebAndCustomerSurface: React.FC<{
   initialVerifyType?: string;
   activeAccountRoute?: string;
   onChangeAccountRoute?: (route: string) => void;
+  onOpenClientAccount?: () => void;
   onRecordAudit: AuditRecorder;
 }> = ({
   mode,
@@ -651,6 +660,7 @@ export const PublicWebAndCustomerSurface: React.FC<{
   initialVerifyType,
   activeAccountRoute,
   onChangeAccountRoute,
+  onOpenClientAccount,
   onRecordAudit,
 }) => {
   const pages = mode === 'PUBLIC-WEB' ? SPEC_DATA.publicPages : SPEC_DATA.accountPages;
@@ -688,6 +698,10 @@ export const PublicWebAndCustomerSurface: React.FC<{
   const [bookingSeat, setBookingSeat] = useState('05B');
   const [bookingPaxName, setBookingPaxName] = useState('');
   const [bookingPaxPhone, setBookingPaxPhone] = useState('');
+
+  const [heroImgFailed, setHeroImgFailed] = useState(false);
+  const [cabinImgFailed, setCabinImgFailed] = useState(false);
+  const [hubImgFailed, setHubImgFailed] = useState(false);
 
   useEffect(() => {
     if (initialVerifyRef) {
@@ -771,115 +785,236 @@ export const PublicWebAndCustomerSurface: React.FC<{
   };
 
   return (
-    <div className="space-y-6 pb-16 md:pb-0">
-      {/* Transport Portal Header & Trip Search Banner */}
-      <div className="erp-panel overflow-hidden">
-        <div className="bg-[#17446B] text-white p-5 sm:p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <Bus className="w-8 h-8 text-white shrink-0" aria-hidden="true" />
-              <div>
-                <h1 className="text-2xl font-bold text-white">
+    <div className="space-y-5 sm:space-y-6 pb-20 md:pb-0">
+      {/* Transport Portal Header / Architectural Hero Section & Search Bar */}
+      <div className="erp-panel overflow-hidden border border-[#D6DFE7]">
+        <div className="bg-[#0B1C2E] text-white p-4 sm:p-6 lg:p-8 space-y-5 sm:space-y-6">
+          {/* Top Brand Utility Bar with Account & Verification Actions */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 pb-3.5 sm:pb-4 border-b border-[#1E3A56]">
+            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+              {letterhead?.logoUrl ? (
+                <img
+                  src={letterhead.logoUrl}
+                  alt={letterhead.agencyName}
+                  referrerPolicy="no-referrer"
+                  className="h-9 w-9 sm:h-10 sm:w-10 rounded-[6px] object-contain bg-white p-1 shrink-0"
+                />
+              ) : (
+                <div className="h-9 w-9 sm:h-10 sm:w-10 rounded-[6px] bg-[#17446B] border border-[#245E9B] flex items-center justify-center shrink-0">
+                  <Bus className="w-5 h-5 text-white" aria-hidden="true" />
+                </div>
+              )}
+              <div className="min-w-0">
+                <div className="text-base sm:text-lg font-bold text-white truncate">
                   {mode === 'PUBLIC-WEB'
-                    ? (letterhead?.agencyName || 'CamTransport Interurbain')
+                    ? (letterhead?.agencyName || 'CamTransport Interurbain S.A.')
                     : 'My Travel Account & Passes'}
-                </h1>
-                <div className="text-xs text-[#D6DFE7]">
-                  VIP Express Coaches · Verified Parcel Network · Douala · Yaoundé · Bafoussam · Kribi · Garoua
+                </div>
+                <div className="text-xs text-[#CBD5E1] truncate hidden sm:block">
+                  Douala · Yaoundé · Bafoussam · Kribi · Garoua
                 </div>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => navigateSurfaceRoute(mode === 'CUSTOMER-PWA' ? '/account/tickets/:id' : '/tickets/verify')}
-              className="px-3.5 py-2 min-h-[42px] bg-[#123653] hover:bg-[#0E2B42] text-white border border-white/25 rounded-[6px] text-xs font-semibold inline-flex items-center gap-2"
-            >
-              <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-              <span>Verify Ticket / Document QR</span>
-            </button>
-          </div>
 
-          {mode === 'PUBLIC-WEB' && (
-            <div className="bg-white text-[#172B3A] rounded-[8px] p-3.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 text-sm">
-              <div>
-                <label htmlFor="pub-origin" className="block text-xs font-bold text-[#465A69] mb-1">From Terminal</label>
-                <select
-                  id="pub-origin"
-                  aria-label="Filter origin city"
-                  value={originFilter}
-                  onChange={(e) => {
-                    setOriginFilter(e.target.value);
-                    navigateSurfaceRoute('/');
-                  }}
-                  className="erp-input w-full"
-                >
-                  <option value="">All Departure Cities</option>
-                  <option value="Yaoundé">Yaoundé Mvan</option>
-                  <option value="Douala">Douala Akwa</option>
-                  <option value="Bafoussam">Bafoussam Central</option>
-                </select>
-              </div>
-              <div>
-                <label htmlFor="pub-dest" className="block text-xs font-bold text-[#465A69] mb-1">To Destination</label>
-                <select
-                  id="pub-dest"
-                  aria-label="Filter destination"
-                  value={destFilter}
-                  onChange={(e) => {
-                    setDestFilter(e.target.value);
-                    navigateSurfaceRoute('/');
-                  }}
-                  className="erp-input w-full"
-                >
-                  <option value="">All Destinations</option>
-                  <option value="Douala">Douala Akwa</option>
-                  <option value="Bafoussam">Bafoussam Central</option>
-                  <option value="Kribi">Kribi Coastal</option>
-                  <option value="Garoua">Garoua North</option>
-                </select>
-              </div>
-              <div>
-                <label htmlFor="pub-date" className="block text-xs font-bold text-[#465A69] mb-1">Departure Date</label>
-                <input
-                  id="pub-date"
-                  type="date"
-                  value={travelDate}
-                  onChange={(e) => setTravelDate(e.target.value)}
-                  className="erp-input w-full tabular-nums"
-                />
-              </div>
-              <div>
-                <label htmlFor="pub-pax" className="block text-xs font-bold text-[#465A69] mb-1">Passengers</label>
-                <select
-                  id="pub-pax"
-                  value={passengerCount}
-                  onChange={(e) => setPassengerCount(e.target.value)}
-                  className="erp-input w-full"
-                >
-                  <option value="1">1 Passenger</option>
-                  <option value="2">2 Passengers</option>
-                  <option value="3">3 Passengers</option>
-                  <option value="4">4 Passengers</option>
-                </select>
-              </div>
-              <div className="flex items-end">
+            <div className="flex items-center gap-2 shrink-0">
+              {mode === 'PUBLIC-WEB' && onOpenClientAccount && (
                 <button
                   type="button"
-                  onClick={() => navigateSurfaceRoute('/')}
-                  className="erp-btn-primary w-full inline-flex items-center justify-center gap-2"
+                  onClick={onOpenClientAccount}
+                  className="px-3 sm:px-4 py-2 min-h-[44px] bg-white hover:bg-[#EDF2F6] text-[#0B1C2E] rounded-[6px] text-xs font-bold inline-flex items-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0"
                 >
-                  <Search className="w-4 h-4" aria-hidden="true" />
-                  <span>Find Coaches</span>
+                  <UserCheck className="w-4 h-4 text-[#17446B] shrink-0" aria-hidden="true" />
+                  <span>Client Account</span>
                 </button>
-              </div>
+              )}
+              <button
+                type="button"
+                onClick={() => navigateSurfaceRoute(mode === 'CUSTOMER-PWA' ? '/account/tickets/:id' : '/tickets/verify')}
+                className="px-3 sm:px-4 py-2 min-h-[44px] bg-[#123653] hover:bg-[#17446B] text-white border border-[#245E9B] rounded-[6px] text-xs font-semibold inline-flex items-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0"
+              >
+                <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Verify QR</span>
+              </button>
             </div>
+          </div>
+
+          {mode === 'PUBLIC-WEB' ? (
+            <>
+              {/* Split Architectural Hero Stage */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-8 items-stretch">
+                <div className="lg:col-span-6 flex flex-col justify-center space-y-3 sm:space-y-4 order-2 lg:order-1">
+                  <div className="text-xs text-[#CBD5E1] font-medium">
+                    Executive Coach Network · Satellite Fleet Telemetry · QR Ticketing
+                  </div>
+                  <h1
+                    className="text-2xl sm:text-3xl lg:text-4xl font-bold text-white leading-tight tracking-tight"
+                    style={{ textWrap: 'balance' }}
+                  >
+                    Precision Interurban Travel &amp; Verified Express Freight
+                  </h1>
+                  <p className="text-xs sm:text-sm text-[#D6DFE7] leading-relaxed max-w-xl">
+                    Book reclining VIP coach seats in real time, monitor parcel chain-of-custody across regional hubs, and verify every digital boarding pass by QR code.
+                  </p>
+                  <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2.5 sm:gap-3 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigateSurfaceRoute('/');
+                        document.getElementById('public-departures-section')?.scrollIntoView({ behavior: 'smooth' });
+                      }}
+                      className="px-4 sm:px-5 py-2.5 min-h-[48px] bg-[#17446B] hover:bg-[#215C91] text-white border border-[#245E9B] rounded-[6px] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+                    >
+                      <Ticket className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span>Book Seat</span>
+                    </button>
+                    {onOpenClientAccount && (
+                      <button
+                        type="button"
+                        onClick={onOpenClientAccount}
+                        className="px-4 sm:px-5 py-2.5 min-h-[48px] bg-transparent hover:bg-[#123653] text-white border border-[#3B6D9C] rounded-[6px] text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+                      >
+                        <UserCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>Travel Pass</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="lg:col-span-6 order-1 lg:order-2">
+                  <div className="relative h-48 sm:h-64 lg:h-full lg:min-h-[290px] rounded-[8px] overflow-hidden border border-[#1E3A56] bg-[#122B44]">
+                    {!heroImgFailed ? (
+                      <img
+                        src={heroVipCoachImg}
+                        alt="CamTransport executive VIP interurban motorcoach at twilight terminal"
+                        referrerPolicy="no-referrer"
+                        onError={() => setHeroImgFailed(true)}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center space-y-2 bg-[#122B44]">
+                        <Bus className="w-12 h-12 text-[#CBD5E1]" aria-hidden="true" />
+                        <div className="text-sm font-bold text-white">Executive Express Fleet · Cameroon</div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Embedded Full-Width Responsive Trip Search Strip */}
+              <div className="bg-white text-[#172B3A] rounded-[8px] p-3.5 sm:p-4 grid grid-cols-2 lg:grid-cols-12 gap-2.5 sm:gap-3 text-sm">
+                <div className="lg:col-span-3">
+                  <label htmlFor="pub-origin" className="block text-xs font-bold text-[#465A69] mb-1">From Terminal</label>
+                  <select
+                    id="pub-origin"
+                    aria-label="Filter origin city"
+                    value={originFilter}
+                    onChange={(e) => {
+                      setOriginFilter(e.target.value);
+                      navigateSurfaceRoute('/');
+                    }}
+                    className="erp-input w-full text-xs sm:text-sm px-2.5 sm:px-3"
+                  >
+                    <option value="">All Origins</option>
+                    <option value="Yaoundé">Yaoundé Mvan</option>
+                    <option value="Douala">Douala Akwa</option>
+                    <option value="Bafoussam">Bafoussam</option>
+                  </select>
+                </div>
+                <div className="lg:col-span-3">
+                  <label htmlFor="pub-dest" className="block text-xs font-bold text-[#465A69] mb-1">To Destination</label>
+                  <select
+                    id="pub-dest"
+                    aria-label="Filter destination"
+                    value={destFilter}
+                    onChange={(e) => {
+                      setDestFilter(e.target.value);
+                      navigateSurfaceRoute('/');
+                    }}
+                    className="erp-input w-full text-xs sm:text-sm px-2.5 sm:px-3"
+                  >
+                    <option value="">All Cities</option>
+                    <option value="Douala">Douala Akwa</option>
+                    <option value="Bafoussam">Bafoussam</option>
+                    <option value="Kribi">Kribi Coastal</option>
+                    <option value="Garoua">Garoua North</option>
+                  </select>
+                </div>
+                <div className="lg:col-span-2">
+                  <label htmlFor="pub-date" className="block text-xs font-bold text-[#465A69] mb-1">Travel Date</label>
+                  <input
+                    id="pub-date"
+                    type="date"
+                    value={travelDate}
+                    onChange={(e) => setTravelDate(e.target.value)}
+                    className="erp-input w-full text-xs sm:text-sm px-2.5 sm:px-3 tabular-nums"
+                  />
+                </div>
+                <div className="lg:col-span-2">
+                  <label htmlFor="pub-pax" className="block text-xs font-bold text-[#465A69] mb-1">Passengers</label>
+                  <select
+                    id="pub-pax"
+                    value={passengerCount}
+                    onChange={(e) => setPassengerCount(e.target.value)}
+                    className="erp-input w-full text-xs sm:text-sm px-2.5 sm:px-3"
+                  >
+                    <option value="1">1 Passenger</option>
+                    <option value="2">2 Passengers</option>
+                    <option value="3">3 Passengers</option>
+                    <option value="4">4 Passengers</option>
+                  </select>
+                </div>
+                <div className="col-span-2 lg:col-span-2 flex items-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigateSurfaceRoute('/');
+                      document.getElementById('public-departures-section')?.scrollIntoView({ behavior: 'smooth' });
+                    }}
+                    className="erp-btn-primary w-full text-xs sm:text-sm inline-flex items-center justify-center gap-2 whitespace-nowrap"
+                  >
+                    <Search className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Find Coaches</span>
+                  </button>
+                </div>
+              </div>
+            </>
+          ) : (
+            <h1 className="text-xl sm:text-2xl font-bold text-white">
+              Passenger Account &amp; Digital Travel Pass
+            </h1>
           )}
         </div>
 
+        {/* Symmetric Operational Proof Strip (2x2 on mobile, 4x1 on desktop) */}
+        {mode === 'PUBLIC-WEB' && (
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-[#D6DFE7] border-t border-[#D6DFE7]">
+            <div className="bg-white p-3.5 sm:p-4 space-y-0.5">
+              <div className="text-lg sm:text-xl font-bold text-[#17446B] tabular-nums">99.4%</div>
+              <div className="text-xs font-semibold text-[#172B3A]">On-Time Dispatch</div>
+              <div className="text-xs text-[#465A69] hidden sm:block">Measured across 90-day corridor telemetry</div>
+            </div>
+            <div className="bg-white p-3.5 sm:p-4 space-y-0.5">
+              <div className="text-lg sm:text-xl font-bold text-[#17446B] tabular-nums">148</div>
+              <div className="text-xs font-semibold text-[#172B3A]">Active VIP Coaches</div>
+              <div className="text-xs text-[#465A69] hidden sm:block">Independent safety release every trip</div>
+            </div>
+            <div className="bg-white p-3.5 sm:p-4 space-y-0.5">
+              <div className="text-lg sm:text-xl font-bold text-[#17446B] tabular-nums">5 Stages</div>
+              <div className="text-xs font-semibold text-[#172B3A]">Sealed Parcel Custody</div>
+              <div className="text-xs text-[#465A69] hidden sm:block">Real-time hub checkpoints end to end</div>
+            </div>
+            <div className="bg-white p-3.5 sm:p-4 space-y-0.5">
+              <div className="text-lg sm:text-xl font-bold text-[#17446B] tabular-nums">100%</div>
+              <div className="text-xs font-semibold text-[#172B3A]">QR Ticket Verification</div>
+              <div className="text-xs text-[#465A69] hidden sm:block">Instant cryptographic pass validation</div>
+            </div>
+          </div>
+        )}
+
         <div
-          className={`flex flex-wrap gap-2 p-4 bg-white border-t border-[#EDF2F6] ${
-            mode === 'CUSTOMER-PWA' ? 'lg:hidden' : ''
-          }`}
+          className={`${
+            mode === 'PUBLIC-WEB' ? 'hidden md:flex' : 'flex lg:hidden'
+          } items-center gap-2 overflow-x-auto p-3 sm:p-4 bg-white border-t border-[#EDF2F6]`}
           role="tablist"
         >
           {pages.slice(0, 7).map((pg) => {
@@ -894,13 +1029,13 @@ export const PublicWebAndCustomerSurface: React.FC<{
                   navigateSurfaceRoute(pg.route);
                   setSurfaceFeedback(null);
                 }}
-                className={`px-3.5 py-2 min-h-[42px] border rounded-[6px] text-sm font-semibold inline-flex items-center gap-2 ${
+                className={`px-3.5 py-2 min-h-[44px] border rounded-[6px] text-xs sm:text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0 ${
                   selectedRoute === pg.route
                     ? 'bg-[#17446B] text-white border-[#17446B]'
                     : 'bg-white text-[#172B3A] border-[#D6DFE7] hover:bg-[#EDF2F6]'
                 }`}
               >
-                <TabIcon className="w-4 h-4" aria-hidden="true" />
+                <TabIcon className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>{pg.title}</span>
               </button>
             );
@@ -1271,57 +1406,58 @@ export const PublicWebAndCustomerSurface: React.FC<{
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left 7 columns: Authentic Scheduled Departures */}
-          <div className="lg:col-span-7 space-y-4">
-            <div className="erp-panel p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-lg font-bold text-[#172B3A]">Scheduled Interurban Departures</h2>
-                <span className="text-xs text-[#465A69] tabular-nums">{filteredTrips.length} coaches departing</span>
-              </div>
+        <div className="space-y-5 sm:space-y-6">
+          <div id="public-departures-section" className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start">
+            {/* Left 7 columns: Authentic Scheduled Departures */}
+            <div className="lg:col-span-7 space-y-4">
+              <div className="erp-panel p-4 sm:p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-base sm:text-lg font-bold text-[#172B3A]">Scheduled Interurban Departures</h2>
+                  <span className="text-xs text-[#465A69] tabular-nums">{filteredTrips.length} coaches departing</span>
+                </div>
 
               <div className="space-y-3">
                 {filteredTrips.map((tr) => {
                   const seatsLeft = tr.totalSeats - tr.occupiedSeats.length;
                   return (
-                    <div key={tr.id} className="border border-[#D6DFE7] rounded-[8px] p-4 bg-white space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="space-y-0.5">
-                          <div className="text-base font-bold text-[#172B3A] inline-flex items-center gap-2">
+                    <div key={tr.id} className="border border-[#D6DFE7] rounded-[8px] p-3.5 sm:p-4 bg-white space-y-3">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="space-y-1 min-w-0">
+                          <div className="text-sm sm:text-base font-bold text-[#172B3A] inline-flex flex-wrap items-center gap-1.5 sm:gap-2">
                             <span>{tr.originCity}</span>
-                            <ArrowRight className="w-4 h-4 text-[#17446B]" aria-hidden="true" />
+                            <ArrowRight className="w-4 h-4 text-[#17446B] shrink-0" aria-hidden="true" />
                             <span>{tr.destCity}</span>
                           </div>
-                          <div className="text-xs text-[#465A69] flex flex-wrap items-center gap-3 tabular-nums">
+                          <div className="text-xs text-[#465A69] flex flex-wrap items-center gap-x-3 gap-y-1 tabular-nums">
                             <span className="inline-flex items-center gap-1">
-                              <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                              <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                               {formatDoualaDateTime(tr.departureIso, locale)}
                             </span>
                             <span>{tr.tripCode}</span>
                             <span>{tr.distanceKm} km</span>
                           </div>
                         </div>
-                        <div className="text-right">
-                          <div className="text-lg font-bold text-[#17446B] tabular-nums">
+                        <div className="text-right shrink-0">
+                          <div className="text-base sm:text-lg font-bold text-[#17446B] tabular-nums whitespace-nowrap">
                             {formatXaf(tr.fareXaf, locale)}
                           </div>
-                          <div className="text-xs text-[#176448] font-semibold tabular-nums">
+                          <div className="text-xs text-[#176448] font-semibold tabular-nums whitespace-nowrap">
                             {seatsLeft} seats left
                           </div>
                         </div>
                       </div>
 
-                      <div className="pt-2 border-t border-[#EDF2F6] flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="pt-2.5 border-t border-[#EDF2F6] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
                         <span className="text-[#465A69]">
-                          Coach {tr.vehiclePlate} · Climatisation · USB · Luggage Included
+                          Coach {tr.vehiclePlate} · Climatisation · USB · Luggage
                         </span>
                         <button
                           type="button"
                           onClick={() => setBookingTripId(tr.id)}
-                          className="erp-btn-primary min-h-[40px] py-1.5 px-4 text-xs inline-flex items-center gap-1.5"
+                          className="erp-btn-primary w-full sm:w-auto min-h-[44px] py-2 px-4 text-xs inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
                         >
-                          <Armchair className="w-4 h-4" aria-hidden="true" />
-                          <span>Select Seat & Book</span>
+                          <Armchair className="w-4 h-4 shrink-0" aria-hidden="true" />
+                          <span>Select Seat &amp; Book</span>
                         </button>
                       </div>
                     </div>
@@ -1329,17 +1465,17 @@ export const PublicWebAndCustomerSurface: React.FC<{
                 })}
               </div>
 
-              <div className="pt-2 border-t border-[#EDF2F6] text-xs text-[#465A69]">
-                National Network: {SYNTHETIC_CORRIDORS.map((c) => `${c.origin} → ${c.destination}`).join(' · ')}
+              <div className="pt-2 border-t border-[#EDF2F6] text-xs text-[#465A69] leading-relaxed">
+                Corridors: {SYNTHETIC_CORRIDORS.map((c) => `${c.origin} → ${c.destination}`).join(' · ')}
               </div>
             </div>
           </div>
 
           {/* Right 5 columns: Live Parcel Custody Milestone Stepper & QR Tracking */}
-          <div className="lg:col-span-5 erp-panel p-5 space-y-4">
-            <h2 className="text-lg font-bold text-[#172B3A] inline-flex items-center gap-2">
-              <Package className="w-5 h-5 text-[#17446B]" aria-hidden="true" />
-              <span>Track a Parcel (Waybill Custody)</span>
+          <div id="public-parcel-tracker" className="lg:col-span-5 erp-panel p-4 sm:p-5 space-y-4">
+            <h2 className="text-base sm:text-lg font-bold text-[#172B3A] inline-flex items-center gap-2">
+              <Package className="w-5 h-5 text-[#17446B] shrink-0" aria-hidden="true" />
+              <span>Track Parcel Waybill</span>
             </h2>
             <div className="flex gap-2">
               <input
@@ -1347,7 +1483,7 @@ export const PublicWebAndCustomerSurface: React.FC<{
                 value={trackRef}
                 onChange={(e) => setTrackRef(e.target.value)}
                 aria-label="Parcel waybill reference"
-                className="erp-input flex-1 tabular-nums"
+                className="erp-input flex-1 min-w-0 tabular-nums text-xs sm:text-sm"
               />
               <button
                 type="button"
@@ -1373,36 +1509,38 @@ export const PublicWebAndCustomerSurface: React.FC<{
                     text: `Showing live custody status for ${trackRef}.`,
                   });
                 }}
-                className="erp-btn-secondary inline-flex items-center gap-1.5"
+                className="erp-btn-secondary shrink-0 px-3 sm:px-4 text-xs sm:text-sm inline-flex items-center gap-1.5 whitespace-nowrap"
               >
-                <Search className="w-4 h-4" aria-hidden="true" />
+                <Search className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>Track</span>
               </button>
             </div>
 
             {trackedParcel ? (
               <div className="space-y-4">
-                <div className="erp-panel-muted p-4 text-sm flex items-start justify-between gap-3">
-                  <div className="space-y-1.5 flex-1">
-                    <div className="flex justify-between"><span>Waybill</span><strong className="tabular-nums">{trackedParcel.waybill}</strong></div>
-                    <div className="flex justify-between"><span>Status</span><StatusLabel tone="info" label={trackedParcel.status.replace(/_/g, ' ')} /></div>
-                    <div className="flex justify-between"><span>Destination</span><strong>{trackedParcel.destCity}</strong></div>
-                    <div className="flex justify-between"><span>Contact Details</span><span className="text-[#7A4600] font-semibold">Protected</span></div>
+                <div className="erp-panel-muted p-3.5 sm:p-4 text-xs sm:text-sm flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                  <div className="space-y-1.5 flex-1 min-w-0">
+                    <div className="flex justify-between gap-2"><span>Waybill</span><strong className="tabular-nums truncate">{trackedParcel.waybill}</strong></div>
+                    <div className="flex justify-between gap-2"><span>Status</span><StatusLabel tone="info" label={trackedParcel.status.replace(/_/g, ' ')} /></div>
+                    <div className="flex justify-between gap-2"><span>Destination</span><strong className="truncate">{trackedParcel.destCity}</strong></div>
+                    <div className="flex justify-between gap-2"><span>Contact Details</span><span className="text-[#7A4600] font-semibold">Protected</span></div>
                   </div>
-                  <QrCodeDisplay
-                    docRef={trackedParcel.waybill}
-                    docType="PARCEL_WAYBILL"
-                    size={76}
-                    showVerifyLink={true}
-                    onOpenVerify={(ref, tp) => {
-                      setTicketVerifyInput(ref);
-                      setVerifyDocTypeHint(tp);
-                      navigateSurfaceRoute(mode === 'CUSTOMER-PWA' ? '/account/tickets/:id' : '/tickets/verify');
-                    }}
-                  />
+                  <div className="self-center sm:self-start shrink-0">
+                    <QrCodeDisplay
+                      docRef={trackedParcel.waybill}
+                      docType="PARCEL_WAYBILL"
+                      size={76}
+                      showVerifyLink={true}
+                      onOpenVerify={(ref, tp) => {
+                        setTicketVerifyInput(ref);
+                        setVerifyDocTypeHint(tp);
+                        navigateSurfaceRoute(mode === 'CUSTOMER-PWA' ? '/account/tickets/:id' : '/tickets/verify');
+                      }}
+                    />
+                  </div>
                 </div>
 
-                <div className="border border-[#D6DFE7] rounded-[8px] p-4 bg-white space-y-3">
+                <div className="border border-[#D6DFE7] rounded-[8px] p-3.5 sm:p-4 bg-white space-y-3">
                   <div className="text-xs font-bold uppercase text-[#465A69]">Live Chain-of-Custody Timeline</div>
                   <ol className="space-y-2.5">
                     {activeTimeline.map((st, idx) => (
@@ -1412,10 +1550,10 @@ export const PublicWebAndCustomerSurface: React.FC<{
                             st.done ? 'bg-[#176448]' : 'bg-[#D6DFE7]'
                           }`}
                         />
-                        <div className="flex-1 flex justify-between gap-2">
-                          <div>
+                        <div className="flex-1 flex justify-between gap-2 min-w-0">
+                          <div className="min-w-0">
                             <div className={`font-semibold ${st.done ? 'text-[#172B3A]' : 'text-[#465A69]'}`}>{st.step}</div>
-                            <div className="text-[#465A69]">{st.location}</div>
+                            <div className="text-[#465A69] truncate">{st.location}</div>
                           </div>
                           <span className="tabular-nums text-[#465A69] shrink-0">{st.timestamp}</span>
                         </div>
@@ -1429,6 +1567,78 @@ export const PublicWebAndCustomerSurface: React.FC<{
             )}
           </div>
         </div>
+
+        {/* Advanced Transport Technology & Fleet Engineering Showcase */}
+        {mode === 'PUBLIC-WEB' && (
+          <section aria-label="Fleet Engineering and Terminal Technology" className="grid grid-cols-1 md:grid-cols-2 gap-5 lg:gap-6">
+            <div className="erp-panel overflow-hidden flex flex-col h-full">
+              <div className="aspect-[16/10] sm:aspect-[4/3] bg-[#EDF2F6] overflow-hidden border-b border-[#D6DFE7]">
+                {!cabinImgFailed ? (
+                  <img
+                    src={vipCabinInteriorImg}
+                    alt="Executive VIP motorcoach leather cabin interior with USB-C power"
+                    referrerPolicy="no-referrer"
+                    onError={() => setCabinImgFailed(true)}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center bg-[#EDF2F6] text-[#17446B]">
+                    <Armchair className="w-12 h-12" aria-hidden="true" />
+                  </div>
+                )}
+              </div>
+              <div className="p-4 sm:p-5 space-y-2.5 flex-1 flex flex-col">
+                <div className="text-xs text-[#465A69] font-semibold">
+                  Onboard Experience · Wi-Fi Telemetry · Power at Every Seat
+                </div>
+                <h3 className="text-base sm:text-lg font-bold text-[#172B3A]">
+                  01. Executive Cabin Engineering &amp; Digital Boarding
+                </h3>
+                <p className="text-xs sm:text-sm text-[#465A69] leading-relaxed">
+                  Every VIP coach features panoramic laminated glass, air-ride acoustic suspension, individual USB-C charging ports, and offline-capable QR gate boarding linked directly to our Yaoundé–Douala dispatch center.
+                </p>
+                <div className="mt-auto pt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs font-semibold text-[#17446B]">
+                  <span className="inline-flex items-center gap-1.5"><Wifi className="w-4 h-4 shrink-0" aria-hidden="true" /> Cabin Wi-Fi</span>
+                  <span className="inline-flex items-center gap-1.5"><Cpu className="w-4 h-4 shrink-0" aria-hidden="true" /> Safety Clearance</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="erp-panel overflow-hidden flex flex-col h-full">
+              <div className="aspect-[16/10] sm:aspect-[4/3] bg-[#EDF2F6] overflow-hidden border-b border-[#D6DFE7]">
+                {!hubImgFailed ? (
+                  <img
+                    src={techDispatchHubImg}
+                    alt="Automated departure terminal concourse and self-check-in kiosks"
+                    referrerPolicy="no-referrer"
+                    onError={() => setHubImgFailed(true)}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center bg-[#EDF2F6] text-[#17446B]">
+                    <Building2 className="w-12 h-12" aria-hidden="true" />
+                  </div>
+                )}
+              </div>
+              <div className="p-4 sm:p-5 space-y-2.5 flex-1 flex flex-col">
+                <div className="text-xs text-[#465A69] font-semibold">
+                  Smart Terminals · Automated Waybills · Real-Time Proof
+                </div>
+                <h3 className="text-base sm:text-lg font-bold text-[#172B3A]">
+                  02. Intelligent Terminal Hubs &amp; Parcel Custody
+                </h3>
+                <p className="text-xs sm:text-sm text-[#465A69] leading-relaxed">
+                  High-speed terminal self-check-in kiosks, GPS-monitored interurban relays, and cryptographically signed digital receipts let travelers and corporate freight clients track every kilometer with zero paperwork.
+                </p>
+                <div className="mt-auto pt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs font-semibold text-[#17446B]">
+                  <span className="inline-flex items-center gap-1.5"><Compass className="w-4 h-4 shrink-0" aria-hidden="true" /> Live Dispatch</span>
+                  <span className="inline-flex items-center gap-1.5"><ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" /> Custody Signatures</span>
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+      </div>
       )}
 
       {/* Interactive Seat Selection Popup Modal */}
@@ -1485,10 +1695,232 @@ export const PublicWebAndCustomerSurface: React.FC<{
         )}
       </QuickPopupModal>
 
+      {mode === 'PUBLIC-WEB' && (
+        <>
+          <footer className="bg-[#0B1C2E] text-white rounded-[8px] border border-[#1E3A56] overflow-hidden mt-6 sm:mt-8 no-print">
+            <div className="p-5 sm:p-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 text-sm">
+              <div className="space-y-2.5">
+                <div className="text-base font-bold text-white flex items-center gap-2">
+                  <Bus className="w-5 h-5 text-white shrink-0" aria-hidden="true" />
+                  <span>{letterhead?.agencyName || 'CamTransport Interurbain S.A.'}</span>
+                </div>
+                <p className="text-xs text-[#CBD5E1] leading-relaxed">
+                  {letterhead?.slogan || 'Transport Express & Logistique Interurbaine — Cameroun'}
+                </p>
+                <div className="text-xs text-[#CBD5E1] tabular-nums space-y-0.5 pt-1">
+                  <div>NIU: {letterhead?.niuTaxId || 'M012400091827K'}</div>
+                  <div>RCCM: {letterhead?.rccmNumber || 'RC/YAE/2018/B/1429'}</div>
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                <div className="text-xs font-bold uppercase tracking-wide text-[#CBD5E1]">
+                  Passenger Portal
+                </div>
+                <ul className="space-y-1 text-xs">
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => navigateSurfaceRoute('/')}
+                      className="text-white hover:underline min-h-[36px] inline-flex items-center gap-1.5"
+                    >
+                      <Bus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>Book VIP Departures</span>
+                    </button>
+                  </li>
+                  {onOpenClientAccount && (
+                    <li>
+                      <button
+                        type="button"
+                        onClick={onOpenClientAccount}
+                        className="text-white hover:underline min-h-[36px] inline-flex items-center gap-1.5"
+                      >
+                        <UserCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>Client Account &amp; Pass</span>
+                      </button>
+                    </li>
+                  )}
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => navigateSurfaceRoute('/tickets/verify')}
+                      className="text-white hover:underline min-h-[36px] inline-flex items-center gap-1.5"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>Verify Ticket &amp; QR</span>
+                    </button>
+                  </li>
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => navigateSurfaceRoute('/branches')}
+                      className="text-white hover:underline min-h-[36px] inline-flex items-center gap-1.5"
+                    >
+                      <MapPin className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>Terminals &amp; Lounges</span>
+                    </button>
+                  </li>
+                </ul>
+              </div>
+
+              <div className="space-y-2.5">
+                <div className="text-xs font-bold uppercase tracking-wide text-[#CBD5E1]">
+                  Freight &amp; Support
+                </div>
+                <ul className="space-y-1 text-xs">
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigateSurfaceRoute('/');
+                        document.getElementById('public-parcel-tracker')?.scrollIntoView({ behavior: 'smooth' });
+                      }}
+                      className="text-white hover:underline min-h-[36px] inline-flex items-center gap-1.5"
+                    >
+                      <Package className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>Track Parcel Waybill</span>
+                    </button>
+                  </li>
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => navigateSurfaceRoute('/checkout')}
+                      className="text-white hover:underline min-h-[36px] inline-flex items-center gap-1.5"
+                    >
+                      <Smartphone className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>MTN MoMo &amp; Orange Pay</span>
+                    </button>
+                  </li>
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => navigateSurfaceRoute('/support')}
+                      className="text-white hover:underline min-h-[36px] inline-flex items-center gap-1.5"
+                    >
+                      <Headphones className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>Customer Care &amp; Claims</span>
+                    </button>
+                  </li>
+                </ul>
+              </div>
+
+              <div className="space-y-2.5">
+                <div className="text-xs font-bold uppercase tracking-wide text-[#CBD5E1]">
+                  Head Office &amp; Dispatch
+                </div>
+                <div className="text-xs text-[#D6DFE7] space-y-1.5">
+                  <div className="inline-flex items-start gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
+                    <span>{letterhead?.poBox || 'BP 4182 Yaoundé'} · {letterhead?.city || 'Yaoundé & Douala, Cameroun'}</span>
+                  </div>
+                  <div className="inline-flex items-center gap-1.5 tabular-nums">
+                    <PhoneCall className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>{letterhead?.phone || '+237 222 33 44 55'}</span>
+                  </div>
+                  <div className="inline-flex items-center gap-1.5">
+                    <Mail className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{letterhead?.email || 'direction@camtransport.cm'}</span>
+                  </div>
+                  <div className="text-[#CBD5E1] pt-1">24/7 Dispatch Desk · Africa/Douala (UTC+1)</div>
+                </div>
+              </div>
+            </div>
+
+            <div className="px-5 sm:px-8 py-4 border-t border-[#1E3A56] bg-[#081524] flex flex-wrap items-center justify-between gap-3 text-xs text-[#CBD5E1]">
+              <div>
+                © 2026 {letterhead?.agencyName || 'CamTransport Interurbain S.A.'} · All operational rights reserved.
+              </div>
+              <div className="flex flex-wrap items-center gap-3 sm:gap-4">
+                <span>Douala · Yaoundé · Bafoussam · Kribi · Garoua</span>
+                {onOpenClientAccount && (
+                  <button
+                    type="button"
+                    onClick={onOpenClientAccount}
+                    className="text-white font-semibold hover:underline inline-flex items-center gap-1 whitespace-nowrap"
+                  >
+                    <UserCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>Client Account</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </footer>
+
+          <nav
+            aria-label="Public portal mobile navigation"
+            className="fixed bottom-0 inset-x-0 bg-white border-t border-[#D6DFE7] grid grid-cols-5 items-center py-0.5 px-1 font-semibold md:hidden z-40 no-print"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                navigateSurfaceRoute('/');
+                document.getElementById('public-departures-section')?.scrollIntoView({ behavior: 'smooth' });
+              }}
+              className={`min-h-[44px] px-1 py-0.5 rounded-[4px] flex flex-col items-center justify-center gap-0.5 text-xs ${
+                selectedRoute === '/' || selectedRoute === '/search' ? 'bg-[#17446B] text-white' : 'text-[#172B3A]'
+              }`}
+            >
+              <Bus className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span className="truncate max-w-full">Trips</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                navigateSurfaceRoute('/');
+                document.getElementById('public-parcel-tracker')?.scrollIntoView({ behavior: 'smooth' });
+              }}
+              className="min-h-[44px] px-1 py-0.5 rounded-[4px] flex flex-col items-center justify-center gap-0.5 text-xs text-[#172B3A]"
+            >
+              <Package className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span className="truncate max-w-full">Track</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateSurfaceRoute('/tickets/verify')}
+              className={`min-h-[44px] px-1 py-0.5 rounded-[4px] flex flex-col items-center justify-center gap-0.5 text-xs ${
+                selectedRoute === '/tickets/verify' ? 'bg-[#17446B] text-white' : 'text-[#172B3A]'
+              }`}
+            >
+              <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span className="truncate max-w-full">Verify</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateSurfaceRoute('/branches')}
+              className={`min-h-[44px] px-1 py-0.5 rounded-[4px] flex flex-col items-center justify-center gap-0.5 text-xs ${
+                selectedRoute === '/branches' ? 'bg-[#17446B] text-white' : 'text-[#172B3A]'
+              }`}
+            >
+              <MapPin className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span className="truncate max-w-full">Hubs</span>
+            </button>
+            {onOpenClientAccount ? (
+              <button
+                type="button"
+                onClick={onOpenClientAccount}
+                className="min-h-[44px] px-1 py-0.5 rounded-[4px] flex flex-col items-center justify-center gap-0.5 text-xs text-[#17446B]"
+              >
+                <UserCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="truncate max-w-full">Account</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => navigateSurfaceRoute('/support')}
+                className="min-h-[44px] px-1 py-0.5 rounded-[4px] flex flex-col items-center justify-center gap-0.5 text-xs text-[#172B3A]"
+              >
+                <Headphones className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="truncate max-w-full">Help</span>
+              </button>
+            )}
+          </nav>
+        </>
+      )}
+
       {mode === 'CUSTOMER-PWA' && (
         <nav
           aria-label="Customer mobile tabs"
-          className="fixed bottom-0 inset-x-0 bg-white border-t border-[#D6DFE7] flex justify-around py-2 px-2 text-sm font-semibold md:hidden z-40"
+          className="fixed bottom-0 inset-x-0 bg-white border-t border-[#D6DFE7] grid grid-cols-5 items-center py-0.5 px-1 text-xs font-semibold md:hidden z-40 no-print"
         >
           {[
             { label: 'Home', route: '/account', Icon: Home },
@@ -1501,12 +1933,12 @@ export const PublicWebAndCustomerSurface: React.FC<{
               key={route}
               type="button"
               onClick={() => navigateSurfaceRoute(route)}
-              className={`px-3 py-1.5 rounded-[4px] min-h-[40px] inline-flex flex-col items-center gap-0.5 text-xs ${
+              className={`min-h-[44px] px-1 py-0.5 rounded-[4px] flex flex-col items-center justify-center gap-0.5 text-xs ${
                 selectedRoute === route ? 'bg-[#17446B] text-white' : 'text-[#172B3A]'
               }`}
             >
-              <Icon className="w-4 h-4" aria-hidden="true" />
-              <span>{label}</span>
+              <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span className="truncate max-w-full">{label}</span>
             </button>
           ))}
         </nav>
