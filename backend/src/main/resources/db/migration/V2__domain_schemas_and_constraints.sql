@@ -3699,6 +3699,7 @@ CREATE INDEX IF NOT EXISTS seat_claim_expiry_idx ON seats.seat_claim(expires_at)
   WHERE state IN ('HELD','PAYMENT_PENDING');
 
 -- Defense-in-Depth PostgreSQL Row-Level Security (RLS) on Branch-Scoped Tables
+ALTER TABLE IF EXISTS cash.cash_shift ADD COLUMN IF NOT EXISTS branch_id UUID;
 ALTER TABLE cash.cash_shift ENABLE ROW LEVEL SECURITY;
 ALTER TABLE cash.cash_shift FORCE ROW LEVEL SECURITY;
 CREATE POLICY cash_shift_branch_isolation ON cash.cash_shift

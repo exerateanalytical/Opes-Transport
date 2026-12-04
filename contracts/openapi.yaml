@@ -141,6 +141,62 @@ paths:
           description: Immutable journal posted
         '422':
           description: Unbalanced debit/credit or unapproved chart of accounts
+  /cash/shifts/{shiftId}/blind-count:
+    post:
+      summary: Submit physical drawer count (expected total hidden prior to submission)
+      parameters:
+        - name: shiftId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Blind count recorded; routed for independent Branch Manager variance check
+  /operations/parcels/{waybill}/custody:
+    post:
+      summary: Record custody state transition for parcel waybill
+      parameters:
+        - name: waybill
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Custody transition audited
+  /hr/employees/summary:
+    get:
+      summary: Role-projected employee summary (salary masked except HR_MANAGER/PAYROLL_OFFICER)
+      responses:
+        '200':
+          description: Field-projected employee summary
+  /governance/sustainability:
+    get:
+      summary: Tank-to-wheel gCO2e/pkm efficiency metrics using benchmark factor
+      responses:
+        '200':
+          description: Sustainability intensity payload
+  /public/catalog/corridors:
+    get:
+      summary: Public read-only published company corridors and fares
+      security: []
+      responses:
+        '200':
+          description: Published company corridors
+  /public/parcels/{waybill}:
+    get:
+      summary: Redacted public parcel tracking status without PII
+      security: []
+      parameters:
+        - name: waybill
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Redacted parcel state
   /audit/events:
     get:
       summary: Scoped read of tamper-evident append-only audit log chain

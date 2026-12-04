@@ -23,6 +23,8 @@ spring:
     enabled: true
     locations: classpath:db/migration
     baseline-on-migrate: false
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:}
   security:
     oauth2:
       resourceserver:
@@ -38,9 +40,19 @@ transport:
     base-currency: ${BASE_CURRENCY:XAF}
     default-locale: ${DEFAULT_LOCALE:fr-CM}
     policy-revision: ${POLICY_REVISION:1}
+    outbox-poll-ms: ${OUTBOX_POLL_MS:5000}
     payment-provider:
       enabled: ${PAYMENT_PROVIDER_ENABLED:false}
       config-ref: ${PAYMENT_PROVIDER_CONFIG_REF:}
+      momo-base-url: ${MOMO_BASE_URL:https://sandbox.momodeveloper.mtn.com}
+      momo-api-user: ${MOMO_API_USER:}
+      momo-api-key: ${MOMO_API_KEY:}
+      momo-subscription-key: ${MOMO_SUBSCRIPTION_KEY:}
+      momo-target-env: ${MOMO_TARGET_ENV:cm}
+      orange-base-url: ${ORANGE_BASE_URL:https://api.orange.com}
+      orange-client-id: ${ORANGE_CLIENT_ID:}
+      orange-client-secret: ${ORANGE_CLIENT_SECRET:}
+      webhook-hmac-secret: ${PAYMENT_WEBHOOK_HMAC_SECRET:}
     edge-ca-ref: ${EDGE_CA_REF:}
     signing-key-ref: ${SIGNING_KEY_REF:}
 

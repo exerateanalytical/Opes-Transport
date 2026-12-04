@@ -31,3 +31,24 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+
+  edge:
+    build:
+      context: ../edge
+    environment:
+      TZ: Africa/Douala
+    ports:
+      - "127.0.0.1:8081:8081"
+    depends_on:
+      backend:
+        condition: service_started
+
+  frontend:
+    build:
+      context: ..
+      dockerfile: Dockerfile.frontend
+    ports:
+      - "127.0.0.1:3000:80"
+    depends_on:
+      backend:
+        condition: service_started

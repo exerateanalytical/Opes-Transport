@@ -4,7 +4,6 @@ import com.operator.transport.audit.AuditChainService;
 import com.operator.transport.authorization.ActorContext;
 import com.operator.transport.authorization.PolicyDecisionEngine;
 import com.operator.transport.platform.IdempotencyService;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -15,7 +14,7 @@ import java.util.UUID;
 
 /**
  * Concurrency-safe seat hold command handler backed by PostgreSQL btree_gist nonoverlap constraint.
- * Never derives availability from client state or cache.
+ * Never derives availability from client state or cache; emits transactional outbox events atomically.
  */
 @Service
 public class HoldBookingHandler {
@@ -70,6 +69,19 @@ public class HoldBookingHandler {
             .param("seatId", tripSeatId)
             .param("segment", int4range)
             .param("legId", bookingLegId)
+            .update();
+
+        jdbc.sql("""
+            INSERT INTO outbox.event_outbox (aggregate_type, aggregate_id, event_type, payload, idempotency_key)
+            VALUES ('SEAT_CLAIM', :aggId, 'transport.reservations.seat-held.v1', CAST(:payload AS jsonb), :idemKey)
+            ON CONFLICT (idempotency_key) DO NOTHING
+            """)
+            .param("aggId", claimId)
+            .param("payload", String.format(
+                "{\"eventId\":\"%s\",\"claimId\":\"%s\",\"tripId\":\"%s\",\"originStopOrder\":%d,\"destStopOrder\":%d}",
+                corrId, claimId, tripId, originStopOrder, destStopOrder
+            ))
+            .param("idemKey", "OUTBOX-HOLD-" + claimId)
             .update();
 
         idempotency.recordResponse(actor, idempotencyKey, canonical, 201, "\"" + claimId + "\"");

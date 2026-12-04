@@ -1,6 +1,7 @@
 package com.operator.transport.workspace;
 
 import com.operator.transport.authorization.ActorContext;
+import com.operator.transport.authorization.ActorContextResolver;
 import com.operator.transport.authorization.PolicyDecisionEngine;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -21,15 +22,17 @@ public class WorkspaceController {
 
     private final JdbcClient jdbc;
     private final PolicyDecisionEngine policy;
+    private final ActorContextResolver actorResolver;
 
-    public WorkspaceController(JdbcClient jdbc, PolicyDecisionEngine policy) {
+    public WorkspaceController(JdbcClient jdbc, PolicyDecisionEngine policy, ActorContextResolver actorResolver) {
         this.jdbc = jdbc;
         this.policy = policy;
+        this.actorResolver = actorResolver;
     }
 
     @GetMapping("/context")
     public Map<String, Object> getContext(@AuthenticationPrincipal Jwt jwt) {
-        ActorContext actor = resolveActor(jwt, null, null);
+        ActorContext actor = actorResolver.resolve(jwt, null, null);
         List<Map<String, Object>> availableScopes = jdbc.sql("""
             SELECT role_code, scope_type, scope_id, permissions_version, valid_from, valid_to
             FROM authorization.role_assignment
@@ -58,7 +61,7 @@ public class WorkspaceController {
     ) {
         String requestedRole = request.get("roleCode");
         String requestedScopeId = request.get("scopeId");
-        ActorContext switched = resolveActor(jwt, requestedRole, requestedScopeId);
+        ActorContext switched = actorResolver.resolve(jwt, requestedRole, requestedScopeId);
         return Map.of(
             "actingRole", switched.actingRole(),
             "scopeType", switched.scopeType(),
@@ -70,7 +73,7 @@ public class WorkspaceController {
 
     @GetMapping("/navigation")
     public List<Map<String, Object>> getNavigation(@AuthenticationPrincipal Jwt jwt) {
-        ActorContext actor = resolveActor(jwt, null, null);
+        ActorContext actor = actorResolver.resolve(jwt, null, null);
         return jdbc.sql("""
             SELECT p.module_id, p.page_id, p.code AS permission_code, p.endpoint
             FROM authorization.role_permission rp
@@ -86,7 +89,7 @@ public class WorkspaceController {
 
     @GetMapping("/dashboard")
     public Map<String, Object> getDashboard(@AuthenticationPrincipal Jwt jwt) {
-        ActorContext actor = resolveActor(jwt, null, null);
+        ActorContext actor = actorResolver.resolve(jwt, null, null);
         var roleMeta = jdbc.sql("SELECT title, entry_route, layout_preset, scope_contract FROM authorization.role_definition WHERE role_code = :role")
             .param("role", actor.actingRole())
             .query().singleRow();
@@ -102,7 +105,7 @@ public class WorkspaceController {
 
     @GetMapping("/tasks")
     public List<Map<String, Object>> listTasks(@AuthenticationPrincipal Jwt jwt) {
-        ActorContext actor = resolveActor(jwt, null, null);
+        ActorContext actor = actorResolver.resolve(jwt, null, null);
         return jdbc.sql("""
             SELECT id, owner_service, task_type, subject_ref, title, priority, status, version, due_at
             FROM workspace.task
@@ -117,7 +120,7 @@ public class WorkspaceController {
 
     @GetMapping("/tasks/{id}")
     public Map<String, Object> getTask(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id) {
-        ActorContext actor = resolveActor(jwt, null, null);
+        ActorContext actor = actorResolver.resolve(jwt, null, null);
         var rows = jdbc.sql("""
             SELECT id, owner_service, task_type, subject_ref, title, priority, status, version, due_at
             FROM workspace.task
@@ -139,7 +142,7 @@ public class WorkspaceController {
             @PathVariable UUID id,
             @RequestHeader(value = "If-Match", required = true) long expectedVersion
     ) {
-        ActorContext actor = resolveActor(jwt, null, null);
+        ActorContext actor = actorResolver.resolve(jwt, null, null);
         int updated = jdbc.sql("""
             UPDATE workspace.task
             SET status = 'CLAIMED', claimed_by = :pid, version = version + 1
@@ -162,7 +165,7 @@ public class WorkspaceController {
             @AuthenticationPrincipal Jwt jwt,
             @RequestParam String pageId
     ) {
-        ActorContext actor = resolveActor(jwt, null, null);
+        ActorContext actor = actorResolver.resolve(jwt, null, null);
         return jdbc.sql("""
             SELECT p.code, p.label, p.http_method, p.endpoint, p.risk_tier, rp.grant_status, rp.withheld_reason
             FROM authorization.permission p
@@ -178,7 +181,7 @@ public class WorkspaceController {
 
     @GetMapping("/preferences")
     public Map<String, Object> getPreferences(@AuthenticationPrincipal Jwt jwt, @RequestParam(defaultValue = "WEB-ERP") String surface) {
-        ActorContext actor = resolveActor(jwt, null, null);
+        ActorContext actor = actorResolver.resolve(jwt, null, null);
         var rows = jdbc.sql("SELECT surface, locale, sidebar_collapsed FROM workspace.preference WHERE principal_id = :pid AND surface = :surface")
             .param("pid", actor.principalId())
             .param("surface", surface)
@@ -191,7 +194,7 @@ public class WorkspaceController {
 
     @PutMapping("/preferences")
     public Map<String, Object> updatePreferences(@AuthenticationPrincipal Jwt jwt, @RequestBody Map<String, Object> body) {
-        ActorContext actor = resolveActor(jwt, null, null);
+        ActorContext actor = actorResolver.resolve(jwt, null, null);
         String surface = String.valueOf(body.getOrDefault("surface", "WEB-ERP"));
         String locale = "en-CM".equals(body.get("locale")) ? "en-CM" : "fr-CM";
         boolean collapsed = Boolean.parseBoolean(String.valueOf(body.getOrDefault("sidebarCollapsed", false)));
@@ -208,53 +211,5 @@ public class WorkspaceController {
             .param("collapsed", collapsed)
             .update();
         return Map.of("surface", surface, "locale", locale, "sidebarCollapsed", collapsed);
-    }
-
-    private ActorContext resolveActor(Jwt jwt, String requestedRole, String requestedScopeId) {
-        if (jwt == null) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Valid OIDC token required.");
-        }
-        var principalRows = jdbc.sql("SELECT id, username, status, employee_id, customer_id FROM identity.principal WHERE subject = :sub AND issuer = :iss")
-            .param("sub", jwt.getSubject())
-            .param("iss", jwt.getIssuer() != null ? jwt.getIssuer().toString() : "")
-            .query().listOfRows();
-        if (principalRows.isEmpty() || !"ACTIVE".equals(principalRows.get(0).get("status"))) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Principal inactive or unprovisioned.");
-        }
-        var p = principalRows.get(0);
-        UUID principalId = UUID.fromString(p.get("id").toString());
-
-        String sql = requestedRole != null
-            ? "SELECT role_code, scope_type, scope_id, permissions_version FROM authorization.role_assignment WHERE principal_id = :pid AND role_code = :role AND scope_id = :sid AND status = 'ACTIVE' AND valid_from <= now() AND (valid_to IS NULL OR valid_to > now()) LIMIT 1"
-            : "SELECT role_code, scope_type, scope_id, permissions_version FROM authorization.role_assignment WHERE principal_id = :pid AND status = 'ACTIVE' AND valid_from <= now() AND (valid_to IS NULL OR valid_to > now()) ORDER BY valid_from ASC LIMIT 1";
-
-        var q = jdbc.sql(sql).param("pid", principalId);
-        if (requestedRole != null) {
-            q = q.param("role", requestedRole).param("sid", requestedScopeId != null ? requestedScopeId : "");
-        }
-        var assignRows = q.query().listOfRows();
-        if (assignRows.isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "No active approved assignment for requested role/scope.");
-        }
-        var a = assignRows.get(0);
-        UUID branchUuid = null;
-        try {
-            branchUuid = UUID.fromString(a.get("scope_id").toString());
-        } catch (IllegalArgumentException ignored) {}
-
-        return new ActorContext(
-            principalId,
-            String.valueOf(p.get("username")),
-            String.valueOf(a.get("role_code")),
-            String.valueOf(a.get("scope_type")),
-            String.valueOf(a.get("scope_id")),
-            branchUuid,
-            branchUuid != null ? Set.of(branchUuid) : Set.of(),
-            p.get("employee_id") != null ? UUID.fromString(p.get("employee_id").toString()) : null,
-            p.get("customer_id") != null ? UUID.fromString(p.get("customer_id").toString()) : null,
-            Boolean.TRUE.equals(jwt.getClaim("mfa_verified")),
-            true,
-            ((Number) a.get("permissions_version")).intValue()
-        );
     }
 }

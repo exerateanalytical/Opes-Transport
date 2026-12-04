@@ -16,8 +16,17 @@ import {
   StatusLabel,
   FeedbackBanner,
 } from '../ui/SharedPrimitives';
-import { createIdempotencyKey } from '../../api/erpClient';
-import { Printer, Search, Smartphone, CheckCircle2, ShieldAlert } from 'lucide-react';
+import {
+  BackendConnectionStatus,
+  createIdempotencyKey,
+  executeModuleCommandApi,
+  fetchPublicParcelApi,
+  initiatePaymentApi,
+  issueCashTicketApi,
+  submitBlindCashCountApi,
+  transitionParcelCustodyApi,
+} from '../../api/erpClient';
+import { Printer, Search, CheckCircle2, ShieldAlert } from 'lucide-react';
 
 export type AppSurfaceId =
   | 'WEB-ERP'
@@ -36,8 +45,16 @@ export const AgencyPosSurface: React.FC<{
   roleCode: string;
   locale: LocaleCode;
   isOffline: boolean;
+  backendStatus?: BackendConnectionStatus;
   onRecordAudit: AuditRecorder;
-}> = ({ branchId, roleCode, locale, isOffline, onRecordAudit }) => {
+}> = ({
+  branchId,
+  roleCode,
+  locale,
+  isOffline,
+  backendStatus = 'UNAVAILABLE_IN_PREVIEW',
+  onRecordAudit,
+}) => {
   const [posTab, setPosTab] = useState<'TICKETING' | 'PARCELS' | 'SHIFT_CLOSE'>('TICKETING');
   const [selectedTripId, setSelectedTripId] = useState(SYNTHETIC_TRIPS[0].id);
   const [selectedSeat, setSelectedSeat] = useState('05B');
@@ -48,22 +65,21 @@ export const AgencyPosSurface: React.FC<{
   const [issuedPnr, setIssuedPnr] = useState<{ pnr: string; duplicate: boolean } | null>(null);
   const [posBanner, setPosBanner] = useState<{ tone: 'danger' | 'success' | 'warning'; text: string } | null>(null);
 
-  // Parcel intake state
   const [senderName, setSenderName] = useState('');
   const [recipientName, setRecipientName] = useState('');
   const [parcelWeightKg, setParcelWeightKg] = useState('8');
   const [parcelDestCity, setParcelDestCity] = useState('Douala Akwa');
 
-  // Blind shift cash state
   const [blindCashCount, setBlindCashCount] = useState('');
   const [shiftClosed, setShiftClosed] = useState(false);
   const expectedShiftCashXaf = 285000;
 
   const trip = SYNTHETIC_TRIPS.find((tr) => tr.id === selectedTripId) || SYNTHETIC_TRIPS[0];
+  const branchName = SYNTHETIC_BRANCHES.find((b) => b.id === branchId)?.name || branchId;
   const parcelQuoteXaf = Math.max(1500, Math.round(1000 + Number(parcelWeightKg || 0) * 250));
   const changeXaf = cashTendered ? Math.max(0, Number(cashTendered) - trip.fareXaf) : 0;
 
-  const handleIssue = (e: React.FormEvent) => {
+  const handleIssue = async (e: React.FormEvent) => {
     e.preventDefault();
     setPosBanner(null);
     if (!paxName.trim() || !paxPhone.trim()) {
@@ -71,6 +87,44 @@ export const AgencyPosSurface: React.FC<{
       return;
     }
     if (tenderMethod === 'MOMO_MTN' || tenderMethod === 'ORANGE_MONEY') {
+      if (backendStatus === 'JAVA_CONNECTED') {
+        const payRes = await initiatePaymentApi(
+          tenderMethod,
+          trip.fareXaf,
+          paxPhone,
+          `${trip.id}-${selectedSeat}`,
+          isOffline
+        );
+        if (!payRes.ok) {
+          onRecordAudit({
+            eventKey: `AUD-${Date.now().toString().slice(-5)}`,
+            actor: `${roleCode.toLowerCase()}.pos`,
+            role: roleCode,
+            command: `pos.payment.initiate.${tenderMethod.toLowerCase()}`,
+            decision: 'DENY',
+            reason: payRes.problem?.code || `HTTP_${payRes.status}`,
+          });
+          setPosBanner({
+            tone: 'warning',
+            text: payRes.problem?.detail || t(locale, 'pspBlockedLabel'),
+          });
+          return;
+        }
+        onRecordAudit({
+          eventKey: `AUD-${Date.now().toString().slice(-5)}`,
+          actor: `${roleCode.toLowerCase()}.pos`,
+          role: roleCode,
+          command: `pos.payment.initiate.${tenderMethod.toLowerCase()}`,
+          decision: 'ALLOW',
+          reason: 'INTENT_SUBMITTED',
+        });
+        setPosBanner({
+          tone: 'success',
+          text: `${tenderMethod === 'MOMO_MTN' ? 'MTN MoMo' : 'Orange Money'} payment request sent to customer phone.`,
+        });
+        return;
+      }
+
       onRecordAudit({
         eventKey: `AUD-${Date.now().toString().slice(-5)}`,
         actor: `${roleCode.toLowerCase()}.pos`,
@@ -81,7 +135,7 @@ export const AgencyPosSurface: React.FC<{
       });
       setPosBanner({
         tone: 'warning',
-        text: `HTTP 503 SERVICE_UNAVAILABLE — ${t(locale, 'pspBlockedLabel')}`,
+        text: t(locale, 'pspBlockedLabel'),
       });
       return;
     }
@@ -92,7 +146,35 @@ export const AgencyPosSurface: React.FC<{
       });
       return;
     }
+
     const idem = createIdempotencyKey('POS');
+    if (backendStatus === 'JAVA_CONNECTED') {
+      const apiRes = await issueCashTicketApi(`${trip.id}-${selectedSeat}`, isOffline, idem);
+      if (!apiRes.ok || !apiRes.data) {
+        setPosBanner({
+          tone: 'danger',
+          text: apiRes.problem?.detail || 'Ticket issuance could not be completed.',
+        });
+        return;
+      }
+      setIssuedPnr({ pnr: apiRes.data.ticketNo, duplicate: apiRes.data.duplicate });
+      onRecordAudit({
+        eventKey: `AUD-${Date.now().toString().slice(-5)}`,
+        actor: `${roleCode.toLowerCase()}.pos`,
+        role: roleCode,
+        command: apiRes.data.duplicate ? 'ticketing.m08-p02.reprint' : 'ticketing.m08-p01.issue-cash',
+        decision: 'ALLOW',
+        reason: `${apiRes.data.ticketNo}_SEAT_${selectedSeat}`,
+      });
+      setPosBanner({
+        tone: 'success',
+        text: apiRes.data.duplicate
+          ? `Duplicate receipt generated for ${apiRes.data.ticketNo}.`
+          : `Issued ticket ${apiRes.data.ticketNo} for seat ${selectedSeat} (${formatXaf(trip.fareXaf, locale)}).`,
+      });
+      return;
+    }
+
     const nextPnr = issuedPnr ? issuedPnr.pnr : `POS-${idem.slice(-5)}-CM`;
     const isDup = Boolean(issuedPnr);
     setIssuedPnr({ pnr: nextPnr, duplicate: isDup });
@@ -107,18 +189,41 @@ export const AgencyPosSurface: React.FC<{
     setPosBanner({
       tone: 'success',
       text: isDup
-        ? `Duplicate receipt generated for ${nextPnr} (watermark active).`
+        ? `Duplicate receipt generated for ${nextPnr}.`
         : `Issued ticket ${nextPnr} for seat ${selectedSeat} (${formatXaf(trip.fareXaf, locale)}).`,
     });
   };
 
-  const handleParcelSubmit = (e: React.FormEvent) => {
+  const handleParcelSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!senderName.trim() || !recipientName.trim()) {
-      setPosBanner({ tone: 'danger', text: 'Sender and recipient names are required for waybill intake.' });
+      setPosBanner({ tone: 'danger', text: 'Sender and recipient names are required.' });
       return;
     }
     const wb = `WB-${branchId.slice(0, 3)}-${Date.now().toString().slice(-5)}`;
+    if (backendStatus === 'JAVA_CONNECTED') {
+      const apiRes = await executeModuleCommandApi(
+        'M16',
+        'parcels.m16-p01.create-waybill',
+        {
+          waybillNo: wb,
+          senderName,
+          recipientName,
+          destination: parcelDestCity,
+          weightKg: Number(parcelWeightKg || 0),
+          feeXaf: parcelQuoteXaf,
+          branchId,
+        },
+        isOffline
+      );
+      if (!apiRes.ok) {
+        setPosBanner({
+          tone: 'danger',
+          text: apiRes.problem?.detail || 'Waybill could not be saved.',
+        });
+        return;
+      }
+    }
     onRecordAudit({
       eventKey: `AUD-${Date.now().toString().slice(-5)}`,
       actor: `${roleCode.toLowerCase()}.pos`,
@@ -129,23 +234,18 @@ export const AgencyPosSurface: React.FC<{
     });
     setPosBanner({
       tone: 'success',
-      text: `Waybill ${wb} recorded (${parcelWeightKg} kg to ${parcelDestCity}) · Fee ${formatXaf(parcelQuoteXaf, locale)}.`,
+      text: `Waybill ${wb} recorded (${parcelWeightKg} kg to ${parcelDestCity}) · ${formatXaf(parcelQuoteXaf, locale)}.`,
     });
     setSenderName('');
     setRecipientName('');
   };
 
   return (
-    <div className="space-y-4">
-      <div className="erp-panel p-3.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="text-xs flex flex-wrap items-center gap-2">
-          <span className="font-bold text-[#17446B]">AGENCY-POS</span>
-          <span aria-hidden="true">·</span>
-          <span>Branch: <strong className="tabular-nums">{branchId}</strong></span>
-          <span aria-hidden="true">·</span>
-          <span>Role: <strong>{roleCode}</strong></span>
-          <span aria-hidden="true">·</span>
-          <span>Shift: <strong className="tabular-nums">SHIFT-2026-1203-01 ({shiftClosed ? 'CLOSED' : 'OPEN'})</strong></span>
+    <div className="space-y-5">
+      <div className="erp-panel p-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold text-[#172B3A]">Counter Point of Sale</h1>
+          <div className="text-sm text-[#465A69]">{branchName} · Shift {shiftClosed ? 'Closed' : 'Open'}</div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {(['TICKETING', 'PARCELS', 'SHIFT_CLOSE'] as const).map((tb) => (
@@ -156,17 +256,13 @@ export const AgencyPosSurface: React.FC<{
                 setPosTab(tb);
                 setPosBanner(null);
               }}
-              className={`px-3 py-1.5 min-h-[36px] border rounded-[6px] text-xs font-semibold ${
+              className={`px-4 py-2 min-h-[44px] border rounded-[6px] text-sm font-semibold ${
                 posTab === tb ? 'bg-[#17446B] text-white border-[#17446B]' : 'bg-white border-[#D6DFE7] text-[#172B3A]'
               }`}
             >
-              {tb === 'TICKETING' ? '1. Ticket Sale' : tb === 'PARCELS' ? '2. Parcel Intake' : '3. Blind Cash Close'}
+              {tb === 'TICKETING' ? '1. Ticket Sale' : tb === 'PARCELS' ? '2. Parcel Intake' : '3. Close Shift'}
             </button>
           ))}
-          <StatusLabel
-            tone={isOffline ? 'warning' : 'success'}
-            label={isOffline ? 'Signed Edge Lease Only' : 'Printer Ready · 80mm'}
-          />
         </div>
       </div>
 
@@ -182,9 +278,9 @@ export const AgencyPosSurface: React.FC<{
       {posTab === 'TICKETING' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <div className="lg:col-span-7 space-y-4">
-            <div className="erp-panel p-4 space-y-3">
-              <h2 className="text-sm font-bold text-[#172B3A]">1. Select Departure & Seat Map</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div className="erp-panel p-5 space-y-4">
+              <h2 className="text-base font-bold text-[#172B3A]">1. Select Departure & Seat</h2>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 {SYNTHETIC_TRIPS.map((tr) => (
                   <button
                     key={tr.id}
@@ -193,7 +289,7 @@ export const AgencyPosSurface: React.FC<{
                       setSelectedTripId(tr.id);
                       setIssuedPnr(null);
                     }}
-                    className={`p-3 text-left border rounded-[6px] text-xs space-y-1 ${
+                    className={`p-3.5 text-left border rounded-[6px] text-sm space-y-1 ${
                       tr.id === trip.id ? 'bg-[#17446B] text-white border-[#17446B]' : 'bg-white text-[#172B3A] border-[#D6DFE7]'
                     }`}
                   >
@@ -218,8 +314,8 @@ export const AgencyPosSurface: React.FC<{
           </div>
 
           <div className="lg:col-span-5 space-y-4">
-            <form onSubmit={handleIssue} className="erp-panel p-4 space-y-3 text-xs">
-              <h2 className="text-sm font-bold text-[#172B3A]">2. Passenger & Tender (No Card PAN Entry)</h2>
+            <form onSubmit={handleIssue} className="erp-panel p-5 space-y-4 text-sm">
+              <h2 className="text-base font-bold text-[#172B3A]">2. Passenger & Payment</h2>
               <div>
                 <label htmlFor="pos-pax-name" className="block font-semibold mb-1">Passenger Full Name *</label>
                 <input
@@ -241,19 +337,19 @@ export const AgencyPosSurface: React.FC<{
                   className="erp-input w-full"
                 />
               </div>
-              <div className="space-y-1">
-                <div className="font-semibold">Tender Method</div>
+              <div className="space-y-1.5">
+                <div className="font-semibold">Payment Method</div>
                 <div className="grid grid-cols-3 gap-2">
                   {(['CASH', 'MOMO_MTN', 'ORANGE_MONEY'] as const).map((m) => (
                     <button
                       key={m}
                       type="button"
                       onClick={() => setTenderMethod(m)}
-                      className={`min-h-[44px] border rounded-[6px] font-semibold ${
+                      className={`min-h-[46px] px-2 border rounded-[6px] font-semibold text-xs ${
                         tenderMethod === m ? 'bg-[#17446B] text-white border-[#17446B]' : 'bg-white border-[#D6DFE7]'
                       }`}
                     >
-                      {m.replace('_', ' ')}
+                      {m === 'CASH' ? 'Cash' : m === 'MOMO_MTN' ? 'MTN MoMo' : 'Orange Money'}
                     </button>
                   ))}
                 </div>
@@ -271,16 +367,16 @@ export const AgencyPosSurface: React.FC<{
                       className="erp-input w-full tabular-nums"
                     />
                   </div>
-                  <div className="erp-panel-muted p-2.5 flex flex-col justify-center">
-                    <span className="text-[#465A69]">Change Due</span>
-                    <span className="text-sm font-bold tabular-nums">{formatXaf(changeXaf, locale)}</span>
+                  <div className="erp-panel-muted p-3 flex flex-col justify-center">
+                    <span className="text-[#465A69] text-xs">Change Due</span>
+                    <span className="text-base font-bold tabular-nums">{formatXaf(changeXaf, locale)}</span>
                   </div>
                 </div>
               )}
-              <div className="pt-2 border-t border-[#EDF2F6] flex items-center justify-between">
+              <div className="pt-3 border-t border-[#EDF2F6] flex items-center justify-between gap-2">
                 <div>
-                  <div className="text-[#465A69]">Payable Total</div>
-                  <div className="text-lg font-bold tabular-nums">{formatXaf(trip.fareXaf, locale)}</div>
+                  <div className="text-[#465A69] text-xs">Total Fare</div>
+                  <div className="text-xl font-bold tabular-nums">{formatXaf(trip.fareXaf, locale)}</div>
                 </div>
                 <button type="submit" className="erp-btn-primary inline-flex items-center gap-2">
                   <Printer className="w-4 h-4" />
@@ -296,7 +392,7 @@ export const AgencyPosSurface: React.FC<{
                 routeLabel={`${trip.originCity} -> ${trip.destCity}`}
                 seat={selectedSeat}
                 amountXaf={trip.fareXaf}
-                branchName={branchId}
+                branchName={branchName}
                 isDuplicate={issuedPnr.duplicate}
                 locale={locale}
                 onPrint={() => window.print()}
@@ -307,8 +403,8 @@ export const AgencyPosSurface: React.FC<{
       )}
 
       {posTab === 'PARCELS' && (
-        <form onSubmit={handleParcelSubmit} className="erp-panel p-5 space-y-4 text-xs max-w-2xl">
-          <h2 className="text-sm font-bold text-[#172B3A]">Counter Parcel Intake & Waybill Issue (M16)</h2>
+        <form onSubmit={handleParcelSubmit} className="erp-panel p-5 space-y-4 text-sm max-w-2xl">
+          <h2 className="text-base font-bold text-[#172B3A]">Parcel Intake & Waybill Issue</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label htmlFor="pos-sender" className="block font-semibold mb-1">Sender Full Name *</label>
@@ -344,7 +440,7 @@ export const AgencyPosSurface: React.FC<{
               </select>
             </div>
             <div>
-              <label htmlFor="pos-weight" className="block font-semibold mb-1">Verified Weight (kg)</label>
+              <label htmlFor="pos-weight" className="block font-semibold mb-1">Weight (kg)</label>
               <input
                 id="pos-weight"
                 type="number"
@@ -357,8 +453,8 @@ export const AgencyPosSurface: React.FC<{
           </div>
           <div className="flex items-center justify-between pt-3 border-t border-[#EDF2F6]">
             <div>
-              <div className="text-[#465A69]">Server Tariff Quote</div>
-              <div className="text-base font-bold tabular-nums">{formatXaf(parcelQuoteXaf, locale)}</div>
+              <div className="text-[#465A69] text-xs">Calculated Fee</div>
+              <div className="text-lg font-bold tabular-nums">{formatXaf(parcelQuoteXaf, locale)}</div>
             </div>
             <button type="submit" className="erp-btn-primary">Issue Waybill & Collect</button>
           </div>
@@ -366,13 +462,13 @@ export const AgencyPosSurface: React.FC<{
       )}
 
       {posTab === 'SHIFT_CLOSE' && (
-        <div className="erp-panel p-5 space-y-4 max-w-2xl text-xs">
-          <h2 className="text-sm font-bold text-[#172B3A]">
-            Blind Shift Drawer Reconciliation (Expected amount locked until submitted)
+        <div className="erp-panel p-5 space-y-4 max-w-2xl text-sm">
+          <h2 className="text-base font-bold text-[#172B3A]">
+            Shift Cash Drawer Count
           </h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label htmlFor="pos-blind-count" className="block font-semibold mb-1">Physical Cash Counted (XAF) *</label>
+              <label htmlFor="pos-blind-count" className="block font-semibold mb-1">Cash Counted in Drawer (XAF) *</label>
               <input
                 id="pos-blind-count"
                 type="number"
@@ -382,14 +478,14 @@ export const AgencyPosSurface: React.FC<{
                 placeholder="Enter exact drawer cash..."
               />
             </div>
-            <div className="erp-panel-muted p-3 flex flex-col justify-center">
-              <div className="text-[#465A69]">System Expected Cash</div>
-              <div className="font-bold text-sm tabular-nums mt-0.5">
-                {shiftClosed ? formatXaf(expectedShiftCashXaf, locale) : 'HIDDEN PRIOR TO SUBMIT'}
+            <div className="erp-panel-muted p-4 flex flex-col justify-center">
+              <div className="text-[#465A69] text-xs">Expected System Cash</div>
+              <div className="font-bold text-base tabular-nums mt-0.5">
+                {shiftClosed ? formatXaf(expectedShiftCashXaf, locale) : 'Locked until submitted'}
               </div>
               {shiftClosed && (
-                <div className="text-[#7A4600] font-semibold mt-1">
-                  Variance: {formatXaf(Number(blindCashCount || 0) - expectedShiftCashXaf, locale)} (Assigned to BRANCH_MANAGER)
+                <div className="text-[#7A4600] font-semibold mt-1 text-xs">
+                  Variance: {formatXaf(Number(blindCashCount || 0) - expectedShiftCashXaf, locale)} (Pending Manager Review)
                 </div>
               )}
             </div>
@@ -397,7 +493,21 @@ export const AgencyPosSurface: React.FC<{
           <button
             type="button"
             disabled={!blindCashCount || isOffline}
-            onClick={() => {
+            onClick={async () => {
+              if (backendStatus === 'JAVA_CONNECTED') {
+                const res = await submitBlindCashCountApi(
+                  'SHIFT-2026-1203-01',
+                  Number(blindCashCount),
+                  isOffline
+                );
+                if (!res.ok) {
+                  setPosBanner({
+                    tone: 'danger',
+                    text: res.problem?.detail || 'Shift cash count could not be submitted.',
+                  });
+                  return;
+                }
+              }
               setShiftClosed(true);
               onRecordAudit({
                 eventKey: `AUD-${Date.now().toString().slice(-5)}`,
@@ -409,12 +519,12 @@ export const AgencyPosSurface: React.FC<{
               });
               setPosBanner({
                 tone: 'success',
-                text: `Blind shift count submitted (${formatXaf(Number(blindCashCount), locale)}). Branch Manager review required for variance resolution.`,
+                text: `Shift count submitted (${formatXaf(Number(blindCashCount), locale)}). Branch Manager review required for reconciliation.`,
               });
             }}
             className="erp-btn-primary"
           >
-            Submit Blind Shift Close
+            Submit Shift Cash Count
           </button>
         </div>
       )}
@@ -425,13 +535,19 @@ export const AgencyPosSurface: React.FC<{
 export const PublicWebAndCustomerSurface: React.FC<{
   mode: 'PUBLIC-WEB' | 'CUSTOMER-PWA';
   locale: LocaleCode;
+  backendStatus?: BackendConnectionStatus;
   onRecordAudit: AuditRecorder;
-}> = ({ mode, locale, onRecordAudit }) => {
+}> = ({ mode, locale, backendStatus = 'UNAVAILABLE_IN_PREVIEW', onRecordAudit }) => {
   const pages = mode === 'PUBLIC-WEB' ? SPEC_DATA.publicPages : SPEC_DATA.accountPages;
   const [selectedRoute, setSelectedRoute] = useState<string>(pages[0]?.route || '/');
   const [originFilter, setOriginFilter] = useState('');
   const [destFilter, setDestFilter] = useState('');
   const [trackRef, setTrackRef] = useState('WB-YAO-88412');
+  const [liveTrackedParcel, setLiveTrackedParcel] = useState<{
+    waybill: string;
+    status: string;
+    destCity: string;
+  } | null>(null);
   const [ticketVerifyInput, setTicketVerifyInput] = useState('TRP-1042-CM');
   const [surfaceFeedback, setSurfaceFeedback] = useState<{ tone: 'info' | 'warning' | 'success'; text: string } | null>(null);
   const [supportMessage, setSupportMessage] = useState('');
@@ -447,9 +563,43 @@ export const PublicWebAndCustomerSurface: React.FC<{
     return oOk && dOk;
   });
 
-  const trackedParcel = SYNTHETIC_PARCELS.find((p) => p.waybill.toUpperCase() === trackRef.trim().toUpperCase());
+  const syntheticTrackedParcel = SYNTHETIC_PARCELS.find(
+    (p) => p.waybill.toUpperCase() === trackRef.trim().toUpperCase()
+  );
+  const trackedParcel = liveTrackedParcel || syntheticTrackedParcel;
 
-  const handleCheckoutTest = (provider: string) => {
+  const handleCheckoutTest = async (provider: string) => {
+    const pspCode = provider === 'MTN MoMo' ? 'MOMO_MTN' : 'ORANGE_MONEY';
+    if (backendStatus === 'JAVA_CONNECTED') {
+      const payRes = await initiatePaymentApi(
+        pspCode,
+        SYNTHETIC_TRIPS[0].fareXaf,
+        '+237677000001',
+        SYNTHETIC_TRIPS[0].id,
+        false
+      );
+      if (!payRes.ok) {
+        onRecordAudit({
+          eventKey: `AUD-${Date.now().toString().slice(-5)}`,
+          actor: mode === 'PUBLIC-WEB' ? 'guest.public' : 'customer.pwa',
+          role: mode === 'PUBLIC-WEB' ? 'PUBLIC' : 'CUSTOMER',
+          command: `public.checkout.${provider.toLowerCase()}`,
+          decision: 'DENY',
+          reason: payRes.problem?.code || `HTTP_${payRes.status}`,
+        });
+        setSurfaceFeedback({
+          tone: 'warning',
+          text: payRes.problem?.detail || t(locale, 'pspBlockedLabel'),
+        });
+        return;
+      }
+      setSurfaceFeedback({
+        tone: 'success',
+        text: `${provider} checkout request sent. Complete prompt on mobile phone.`,
+      });
+      return;
+    }
+
     onRecordAudit({
       eventKey: `AUD-${Date.now().toString().slice(-5)}`,
       actor: mode === 'PUBLIC-WEB' ? 'guest.public' : 'customer.pwa',
@@ -460,26 +610,21 @@ export const PublicWebAndCustomerSurface: React.FC<{
     });
     setSurfaceFeedback({
       tone: 'warning',
-      text: `HTTP 503 SERVICE_UNAVAILABLE — ${provider} ${t(locale, 'pspBlockedLabel')}`,
+      text: `${provider}: ${t(locale, 'pspBlockedLabel')}`,
     });
   };
 
   return (
-    <div className="space-y-6 pb-14 md:pb-0">
+    <div className="space-y-6 pb-16 md:pb-0">
       <div className="erp-panel p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <div className="text-xs font-semibold text-[#17446B]">
-              {mode} Surface ({pages.length} Routes) · Route: <span className="tabular-nums">{selectedRoute}</span>
-            </div>
-            <h1 className="text-xl font-bold text-[#172B3A]">
-              {mode === 'PUBLIC-WEB' ? 'CamTransport Interurbain — Official Company Portal' : 'Customer Account, Passes & Bookings PWA'}
-            </h1>
-          </div>
-          <StatusLabel tone="info" label="Company-Only Catalog · Zero Marketplace" />
+          <h1 className="text-2xl font-bold text-[#172B3A]">
+            {mode === 'PUBLIC-WEB' ? 'CamTransport Interurbain' : 'My Travel Account & Passes'}
+          </h1>
+          <span className="text-sm text-[#465A69]">Official Operator Portal</span>
         </div>
 
-        <div className="flex flex-wrap gap-1.5 pt-2 border-t border-[#EDF2F6]" role="tablist">
+        <div className="flex flex-wrap gap-2 pt-3 border-t border-[#EDF2F6]" role="tablist">
           {pages.map((pg) => (
             <button
               key={pg.route}
@@ -490,7 +635,7 @@ export const PublicWebAndCustomerSurface: React.FC<{
                 setSelectedRoute(pg.route);
                 setSurfaceFeedback(null);
               }}
-              className={`px-3 py-1.5 min-h-[38px] border rounded-[6px] text-xs font-semibold ${
+              className={`px-3.5 py-2 min-h-[42px] border rounded-[6px] text-sm font-semibold ${
                 selectedRoute === pg.route ? 'bg-[#17446B] text-white border-[#17446B]' : 'bg-white text-[#172B3A] border-[#D6DFE7] hover:bg-[#EDF2F6]'
               }`}
             >
@@ -509,23 +654,22 @@ export const PublicWebAndCustomerSurface: React.FC<{
         />
       )}
 
-      {/* Route-specific workspace content */}
       {selectedRoute === '/branches' ? (
-        <div className="erp-panel p-5 space-y-3">
-          <h2 className="text-base font-bold text-[#172B3A]">CamTransport Terminals & Branches Directory</h2>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+        <div className="erp-panel p-5 space-y-4">
+          <h2 className="text-lg font-bold text-[#172B3A]">Terminals & Branches Directory</h2>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
             {SYNTHETIC_BRANCHES.map((b) => (
-              <div key={b.id} className="erp-panel-muted p-3 space-y-1">
+              <div key={b.id} className="erp-panel-muted p-4 space-y-1">
                 <div className="font-bold text-[#172B3A]">{b.name}</div>
-                <div className="tabular-nums text-[#465A69]">{b.code} · {b.city} · {b.hours}</div>
-                <div className="text-[#176448] font-semibold">{b.activeCounters} active ticket/parcel counters</div>
+                <div className="tabular-nums text-[#465A69]">{b.city} · {b.hours}</div>
+                <div className="text-[#176448] font-semibold">{b.activeCounters} active counters</div>
               </div>
             ))}
           </div>
         </div>
       ) : selectedRoute === '/tickets/verify' || selectedRoute === '/account/tickets/:id' ? (
-        <div className="erp-panel p-5 space-y-3 text-xs max-w-xl">
-          <h2 className="text-base font-bold text-[#172B3A]">Signed QR Boarding Token Verification (Zero Sensitive PII)</h2>
+        <div className="erp-panel p-5 space-y-3 text-sm max-w-xl">
+          <h2 className="text-lg font-bold text-[#172B3A]">Verify Boarding Ticket</h2>
           <div className="flex gap-2">
             <input
               type="text"
@@ -539,80 +683,95 @@ export const PublicWebAndCustomerSurface: React.FC<{
               onClick={() =>
                 setSurfaceFeedback({
                   tone: 'success',
-                  text: `Token ${ticketVerifyInput}-SIG-V1 verified against CamTransport issuing key · Boarding Gate Status: VALIDATED (Name masked).`,
+                  text: `Ticket ${ticketVerifyInput} verified for boarding.`,
                 })
               }
               className="erp-btn-primary"
             >
-              Verify Signature
+              Verify Ticket
             </button>
           </div>
         </div>
       ) : selectedRoute === '/checkout' || selectedRoute === '/payment/status/:reference' || selectedRoute === '/travel/:tripId/seats' ? (
-        <div className="erp-panel p-5 space-y-4 text-xs max-w-2xl">
-          <h2 className="text-base font-bold text-[#172B3A]">Guest Checkout & Mobile Money Gate</h2>
+        <div className="erp-panel p-5 space-y-4 text-sm max-w-2xl">
+          <h2 className="text-lg font-bold text-[#172B3A]">Checkout & Mobile Money Payment</h2>
           <p className="text-[#465A69]">
-            Server-side seat holds reserve exact leg intervals via PostgreSQL <code>btree_gist</code>. Payment initiation connects strictly to verified MTN MoMo / Orange Money merchant APIs and fails closed (HTTP 503) in unconfigured sandboxes.
+            Select MTN MoMo or Orange Money to initiate mobile payment confirmation for your seat reservation.
           </p>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => handleCheckoutTest('MTN MoMo')} className="erp-btn-primary">
-              Initiate MTN MoMo Payment
+          <div className="flex flex-wrap gap-3">
+            <button type="button" onClick={() => void handleCheckoutTest('MTN MoMo')} className="erp-btn-primary">
+              Pay with MTN MoMo
             </button>
-            <button type="button" onClick={() => handleCheckoutTest('Orange Money')} className="erp-btn-secondary">
-              Initiate Orange Money Payment
+            <button type="button" onClick={() => void handleCheckoutTest('Orange Money')} className="erp-btn-secondary">
+              Pay with Orange Money
             </button>
           </div>
         </div>
       ) : selectedRoute === '/account/pass' ? (
-        <div className="erp-panel p-5 space-y-3 text-xs max-w-xl">
-          <h2 className="text-base font-bold text-[#172B3A]">Digital Travel Pass & Frequent Traveller Points</h2>
+        <div className="erp-panel p-5 space-y-3 text-sm max-w-xl">
+          <h2 className="text-lg font-bold text-[#172B3A]">Digital Travel Pass</h2>
           <div className="erp-panel-muted p-4 space-y-2">
-            <div className="flex justify-between"><span>Cardholder Status</span><strong>ACTIVE VERIFIED MEMBER</strong></div>
-            <div className="flex justify-between"><span>Pass Card ID</span><strong className="tabular-nums">PASS-CM-2026-0419</strong></div>
-            <div className="flex justify-between"><span>Prepaid Wallet Credit</span><strong className="tabular-nums">{formatXaf(45000, locale)}</strong></div>
-            <div className="flex justify-between"><span>Carbon Offset Saved</span><strong className="tabular-nums">18.4 kgCO2e vs private car</strong></div>
+            <div className="flex justify-between"><span>Status</span><strong>Active Member</strong></div>
+            <div className="flex justify-between"><span>Pass ID</span><strong className="tabular-nums">PASS-CM-2026-0419</strong></div>
+            <div className="flex justify-between"><span>Remaining Trips</span><strong className="tabular-nums">8 Trips</strong></div>
+            <div className="flex justify-between"><span>Estimated CO2 Saved</span><strong className="tabular-nums">18.4 kgCO2e</strong></div>
           </div>
         </div>
       ) : selectedRoute === '/account/support' || selectedRoute === '/support' ? (
-        <div className="erp-panel p-5 space-y-3 text-xs max-w-xl">
-          <h2 className="text-base font-bold text-[#172B3A]">Customer Help & Dispute Intake</h2>
+        <div className="erp-panel p-5 space-y-3 text-sm max-w-xl">
+          <h2 className="text-lg font-bold text-[#172B3A]">Customer Support</h2>
           <textarea
             rows={3}
             value={supportMessage}
             onChange={(e) => setSupportMessage(e.target.value)}
-            placeholder="Describe parcel, ticket PNR, or refund inquiry..."
+            placeholder="Describe your ticket, parcel, or refund question..."
             className="erp-input w-full"
           />
           <button
             type="button"
             disabled={!supportMessage.trim()}
-            onClick={() => {
+            onClick={async () => {
+              if (backendStatus === 'JAVA_CONNECTED') {
+                const res = await executeModuleCommandApi(
+                  'M20',
+                  'crm.m20-p03.create-case',
+                  { message: supportMessage, route: selectedRoute },
+                  false
+                );
+                if (!res.ok) {
+                  setSurfaceFeedback({
+                    tone: 'warning',
+                    text: res.problem?.detail || 'Support inquiry could not be submitted.',
+                  });
+                  return;
+                }
+              }
               onRecordAudit({
                 eventKey: `AUD-${Date.now().toString().slice(-5)}`,
                 actor: mode === 'PUBLIC-WEB' ? 'guest.public' : 'customer.pwa',
                 role: mode === 'PUBLIC-WEB' ? 'PUBLIC' : 'CUSTOMER',
                 command: 'support.case.submit',
                 decision: 'ALLOW',
-                reason: 'CASE_OPENED_SLA_24H',
+                reason: 'CASE_OPENED',
               });
-              setSurfaceFeedback({ tone: 'success', text: 'Support ticket CS-2026-NEW created and routed to Customer Support SLA queue.' });
+              setSurfaceFeedback({ tone: 'success', text: 'Your support inquiry has been received by our customer care team.' });
               setSupportMessage('');
             }}
             className="erp-btn-primary"
           >
-            Submit Support Inquiry
+            Submit Inquiry
           </button>
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="erp-panel p-5 space-y-3">
-            <h2 className="text-base font-bold text-[#172B3A]">Published Company Departures ({selectedRoute})</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+          <div className="erp-panel p-5 space-y-4">
+            <h2 className="text-lg font-bold text-[#172B3A]">Scheduled Departures</h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-sm">
               <input
                 type="text"
                 value={originFilter}
                 onChange={(e) => setOriginFilter(e.target.value)}
-                placeholder="Filter origin city..."
+                placeholder="Origin city..."
                 aria-label="Filter origin city"
                 className="erp-input"
               />
@@ -620,28 +779,28 @@ export const PublicWebAndCustomerSurface: React.FC<{
                 type="text"
                 value={destFilter}
                 onChange={(e) => setDestFilter(e.target.value)}
-                placeholder="Filter destination..."
+                placeholder="Destination city..."
                 aria-label="Filter destination"
                 className="erp-input"
               />
             </div>
             <div className="divide-y divide-[#EDF2F6]">
               {filteredTrips.map((tr) => (
-                <div key={tr.id} className="py-3 flex items-center justify-between gap-3 text-xs">
+                <div key={tr.id} className="py-3.5 flex items-center justify-between gap-3 text-sm">
                   <div>
                     <div className="font-bold text-[#172B3A]">{tr.originCity} → {tr.destCity}</div>
-                    <div className="text-[#465A69] tabular-nums">
-                      {formatDoualaDateTime(tr.departureIso, locale)} · {tr.totalSeats - tr.occupiedSeats.length} seats left · {tr.tripCode}
+                    <div className="text-[#465A69] tabular-nums text-xs">
+                      {formatDoualaDateTime(tr.departureIso, locale)} · {tr.totalSeats - tr.occupiedSeats.length} seats available
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-3">
                     <span className="tabular-nums font-bold text-[#17446B]">{formatXaf(tr.fareXaf, locale)}</span>
                     <button
                       type="button"
                       onClick={() => setSelectedRoute(mode === 'PUBLIC-WEB' ? '/checkout' : '/account/tickets/:id')}
-                      className="erp-btn-secondary py-1.5 min-h-[36px] text-xs"
+                      className="erp-btn-secondary py-2 min-h-[40px]"
                     >
-                      Select
+                      Book
                     </button>
                   </div>
                 </div>
@@ -649,12 +808,12 @@ export const PublicWebAndCustomerSurface: React.FC<{
             </div>
 
             <div className="pt-2 border-t border-[#EDF2F6] text-xs text-[#465A69]">
-              Corridors published: {SYNTHETIC_CORRIDORS.map((c) => `${c.corridorCode} (${formatXaf(c.standardFareXaf, locale)}–${formatXaf(c.vipFareXaf, locale)})`).join(' · ')}
+              Corridors: {SYNTHETIC_CORRIDORS.map((c) => `${c.origin} → ${c.destination}`).join(' · ')}
             </div>
           </div>
 
-          <div className="erp-panel p-5 space-y-3">
-            <h2 className="text-base font-bold text-[#172B3A]">Redacted Public Parcel Tracking (UX-SEC-002 Privacy)</h2>
+          <div className="erp-panel p-5 space-y-4">
+            <h2 className="text-lg font-bold text-[#172B3A]">Track a Parcel</h2>
             <div className="flex gap-2">
               <input
                 type="text"
@@ -665,37 +824,52 @@ export const PublicWebAndCustomerSurface: React.FC<{
               />
               <button
                 type="button"
-                onClick={() =>
+                onClick={async () => {
+                  if (backendStatus === 'JAVA_CONNECTED') {
+                    const res = await fetchPublicParcelApi(trackRef.trim());
+                    if (res.ok && res.data) {
+                      setLiveTrackedParcel({
+                        waybill: String(res.data.waybillNo || trackRef),
+                        status: String(res.data.status || 'IN_TRANSIT'),
+                        destCity: String(res.data.destination || 'Terminal'),
+                      });
+                      setSurfaceFeedback({
+                        tone: 'info',
+                        text: `Updated parcel status for ${trackRef}.`,
+                      });
+                      return;
+                    }
+                  }
+                  setLiveTrackedParcel(null);
                   setSurfaceFeedback({
                     tone: 'info',
-                    text: `Looked up ${trackRef} with PII redaction enforced.`,
-                  })
-                }
+                    text: `Showing public tracking status for ${trackRef}.`,
+                  });
+                }}
                 className="erp-btn-secondary inline-flex items-center gap-1.5"
               >
                 <Search className="w-4 h-4" />
-                <span>Lookup</span>
+                <span>Track</span>
               </button>
             </div>
             {trackedParcel ? (
-              <div className="erp-panel-muted p-3 text-xs space-y-1.5">
+              <div className="erp-panel-muted p-4 text-sm space-y-2">
                 <div className="flex justify-between"><span>Waybill</span><strong className="tabular-nums">{trackedParcel.waybill}</strong></div>
-                <div className="flex justify-between"><span>Custody Status</span><StatusLabel tone="info" label={trackedParcel.status} /></div>
-                <div className="flex justify-between"><span>Destination Terminal</span><span>{trackedParcel.destCity}</span></div>
-                <div className="flex justify-between"><span>Sender / Recipient Contact</span><span className="text-[#7A4600] font-semibold">REDACTED ON PUBLIC TRACKING</span></div>
+                <div className="flex justify-between"><span>Status</span><StatusLabel tone="info" label={trackedParcel.status.replace(/_/g, ' ')} /></div>
+                <div className="flex justify-between"><span>Destination</span><span>{trackedParcel.destCity}</span></div>
+                <div className="flex justify-between"><span>Contact Details</span><span className="text-[#7A4600] font-semibold">Protected</span></div>
               </div>
             ) : (
-              <div className="text-xs text-[#465A69]">Enter WB-YAO-88412, WB-DLA-90115, or WB-YAO-88499 to inspect redacted status.</div>
+              <div className="text-sm text-[#465A69]">Enter a valid waybill reference (e.g. WB-YAO-88412).</div>
             )}
           </div>
         </div>
       )}
 
-      {/* Functional Mobile Bottom Tabs for CUSTOMER-PWA */}
       {mode === 'CUSTOMER-PWA' && (
         <nav
           aria-label="Customer mobile tabs"
-          className="fixed bottom-0 inset-x-0 bg-white border-t border-[#D6DFE7] flex justify-around py-2 px-1 text-xs font-semibold md:hidden z-40"
+          className="fixed bottom-0 inset-x-0 bg-white border-t border-[#D6DFE7] flex justify-around py-2 px-2 text-sm font-semibold md:hidden z-40"
         >
           {[
             { label: 'Home', route: '/account' },
@@ -708,7 +882,7 @@ export const PublicWebAndCustomerSurface: React.FC<{
               key={tb.route}
               type="button"
               onClick={() => setSelectedRoute(tb.route)}
-              className={`px-2 py-1 rounded-[4px] min-h-[38px] ${
+              className={`px-3 py-1.5 rounded-[4px] min-h-[40px] ${
                 selectedRoute === tb.route ? 'bg-[#17446B] text-white' : 'text-[#172B3A]'
               }`}
             >
@@ -725,8 +899,9 @@ export const FieldRoleSurface: React.FC<{
   surface: 'CREW-WORKSPACE' | 'LOGISTICS-WORKSPACE' | 'WORKSHOP-WORKSPACE' | 'EMPLOYEE-SELF-SERVICE';
   locale: LocaleCode;
   roleCode: string;
+  backendStatus?: BackendConnectionStatus;
   onRecordAudit: AuditRecorder;
-}> = ({ surface, locale, roleCode, onRecordAudit }) => {
+}> = ({ surface, locale, roleCode, backendStatus = 'UNAVAILABLE_IN_PREVIEW', onRecordAudit }) => {
   const [scanInput, setScanInput] = useState('WB-YAO-88412');
   const [parcelStatus, setParcelStatus] = useState<'WAREHOUSE_STAGED' | 'IN_TRANSIT' | 'READY_FOR_PICKUP' | 'DELIVERED'>('IN_TRANSIT');
   const [leaveDays, setLeaveDays] = useState('3');
@@ -735,16 +910,12 @@ export const FieldRoleSurface: React.FC<{
   return (
     <div className="space-y-6">
       <div className="erp-panel p-5 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="text-xs font-semibold text-[#17446B]">{surface}</div>
-          <h1 className="text-xl font-bold text-[#172B3A]">
-            {surface === 'CREW-WORKSPACE' && 'Driver & Conductor Active Trip Workbench'}
-            {surface === 'LOGISTICS-WORKSPACE' && 'Parcel Custody & Warehouse Scanner Workbench'}
-            {surface === 'WORKSHOP-WORKSPACE' && 'Mechanic Job Cards & Inspection Queue'}
-            {surface === 'EMPLOYEE-SELF-SERVICE' && 'Employee Self-Service (Own Records Only)'}
-          </h1>
-        </div>
-        <StatusLabel tone="info" label="44px Touch-First · Scoped to Assigned Duty" />
+        <h1 className="text-2xl font-bold text-[#172B3A]">
+          {surface === 'CREW-WORKSPACE' && 'Driver & Conductor Duty'}
+          {surface === 'LOGISTICS-WORKSPACE' && 'Parcel Custody & Warehouse Scanner'}
+          {surface === 'WORKSHOP-WORKSPACE' && 'Workshop Job Cards'}
+          {surface === 'EMPLOYEE-SELF-SERVICE' && 'My Employee Profile & Leave'}
+        </h1>
       </div>
 
       {confirmBanner && (
@@ -757,20 +928,20 @@ export const FieldRoleSurface: React.FC<{
       )}
 
       {surface === 'CREW-WORKSPACE' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 text-sm">
           <div className="erp-panel p-5 space-y-3">
-            <h2 className="text-sm font-bold text-[#172B3A]">Assigned Departures & Safety Release Gate</h2>
+            <h2 className="text-base font-bold text-[#172B3A]">Assigned Departures</h2>
             {SYNTHETIC_TRIPS.map((tr) => (
-              <div key={tr.id} className="erp-panel-muted p-3 flex flex-wrap items-center justify-between gap-2">
+              <div key={tr.id} className="erp-panel-muted p-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <div className="font-bold text-[#172B3A]">{tr.tripCode} · {tr.originCity} → {tr.destCity}</div>
-                  <div className="text-[#465A69] tabular-nums">
-                    Bus {tr.vehiclePlate} · {tr.occupiedSeats.length}/{tr.totalSeats} boarded · {tr.safetyCleared ? 'Safety Cleared' : 'HELD BY SAFETY'}
+                  <div className="text-[#465A69] tabular-nums text-xs">
+                    Coach {tr.vehiclePlate} · {tr.occupiedSeats.length}/{tr.totalSeats} boarded · {tr.safetyCleared ? 'Safety Cleared' : 'Safety Hold'}
                   </div>
                 </div>
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={async () => {
                     if (!tr.safetyCleared) {
                       onRecordAudit({
                         eventKey: `AUD-${Date.now().toString().slice(-5)}`,
@@ -782,9 +953,24 @@ export const FieldRoleSurface: React.FC<{
                       });
                       setConfirmBanner({
                         tone: 'danger',
-                        text: `Blocked departure on ${tr.vehiclePlate}: independent SAFETY_OFFICER release missing.`,
+                        text: `Departure held for ${tr.vehiclePlate}: independent Safety Officer inspection required.`,
                       });
                       return;
+                    }
+                    if (backendStatus === 'JAVA_CONNECTED') {
+                      const res = await executeModuleCommandApi(
+                        'M07',
+                        'dispatch.m07-p01.dispatch-trip',
+                        { tripCode: tr.tripCode, boardedCount: tr.occupiedSeats.length },
+                        false
+                      );
+                      if (!res.ok) {
+                        setConfirmBanner({
+                          tone: 'danger',
+                          text: res.problem?.detail || 'Manifest confirmation rejected.',
+                        });
+                        return;
+                      }
                     }
                     onRecordAudit({
                       eventKey: `AUD-${Date.now().toString().slice(-5)}`,
@@ -796,20 +982,20 @@ export const FieldRoleSurface: React.FC<{
                     });
                     setConfirmBanner({
                       tone: 'success',
-                      text: `Manifest verified for ${tr.tripCode} (${tr.occupiedSeats.length} boarded passengers).`,
+                      text: `Boarding manifest confirmed for ${tr.tripCode} (${tr.occupiedSeats.length} passengers).`,
                     });
                   }}
                   className={tr.safetyCleared ? 'erp-btn-primary' : 'erp-btn-danger inline-flex items-center gap-1.5'}
                 >
-                  {!tr.safetyCleared && <ShieldAlert className="w-3.5 h-3.5" />}
-                  <span>{tr.safetyCleared ? 'Confirm Boarding Manifest' : 'Safety Gate Locked'}</span>
+                  {!tr.safetyCleared && <ShieldAlert className="w-4 h-4" />}
+                  <span>{tr.safetyCleared ? 'Confirm Manifest' : 'Safety Hold'}</span>
                 </button>
               </div>
             ))}
           </div>
 
           <div className="erp-panel p-5 space-y-3">
-            <h2 className="text-sm font-bold text-[#172B3A]">Gate QR Ticket Check-In</h2>
+            <h2 className="text-base font-bold text-[#172B3A]">Gate Boarding Scan</h2>
             <div className="flex gap-2">
               <input
                 type="text"
@@ -820,7 +1006,22 @@ export const FieldRoleSurface: React.FC<{
               />
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
+                  if (backendStatus === 'JAVA_CONNECTED') {
+                    const res = await executeModuleCommandApi(
+                      'M08',
+                      'ticketing.m08-p04.scan-ticket',
+                      { token: scanInput },
+                      false
+                    );
+                    if (!res.ok) {
+                      setConfirmBanner({
+                        tone: 'danger',
+                        text: res.problem?.detail || 'Boarding scan rejected.',
+                      });
+                      return;
+                    }
+                  }
                   onRecordAudit({
                     eventKey: `AUD-${Date.now().toString().slice(-5)}`,
                     actor: roleCode.toLowerCase(),
@@ -837,7 +1038,7 @@ export const FieldRoleSurface: React.FC<{
                 className="erp-btn-primary inline-flex items-center gap-1.5"
               >
                 <CheckCircle2 className="w-4 h-4" />
-                <span>Verify Gate Scan</span>
+                <span>Verify Scan</span>
               </button>
             </div>
           </div>
@@ -845,8 +1046,8 @@ export const FieldRoleSurface: React.FC<{
       )}
 
       {surface === 'LOGISTICS-WORKSPACE' && (
-        <div className="erp-panel p-5 space-y-4 text-xs max-w-2xl">
-          <h2 className="text-sm font-bold text-[#172B3A]">Touch Scanner & Custody Transition (M17–M19)</h2>
+        <div className="erp-panel p-5 space-y-4 text-sm max-w-2xl">
+          <h2 className="text-base font-bold text-[#172B3A]">Parcel Custody Handshake</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label htmlFor="log-waybill" className="block font-semibold mb-1">Waybill Reference</label>
@@ -859,87 +1060,112 @@ export const FieldRoleSurface: React.FC<{
               />
             </div>
             <div>
-              <label htmlFor="log-status" className="block font-semibold mb-1">Target Custody State</label>
+              <label htmlFor="log-status" className="block font-semibold mb-1">New Custody Status</label>
               <select
                 id="log-status"
                 value={parcelStatus}
                 onChange={(e) => setParcelStatus(e.target.value as typeof parcelStatus)}
                 className="erp-input w-full"
               >
-                <option value="WAREHOUSE_STAGED">WAREHOUSE_STAGED</option>
-                <option value="IN_TRANSIT">IN_TRANSIT</option>
-                <option value="READY_FOR_PICKUP">READY_FOR_PICKUP</option>
-                <option value="DELIVERED">DELIVERED (Requires POD Code)</option>
+                <option value="WAREHOUSE_STAGED">Staged in Warehouse</option>
+                <option value="IN_TRANSIT">In Transit</option>
+                <option value="READY_FOR_PICKUP">Ready for Pickup</option>
+                <option value="DELIVERED">Delivered</option>
               </select>
             </div>
           </div>
           <button
             type="button"
-            onClick={() => {
+            onClick={async () => {
+              if (backendStatus === 'JAVA_CONNECTED') {
+                const res = await transitionParcelCustodyApi(scanInput, parcelStatus, false);
+                if (!res.ok) {
+                  setConfirmBanner({
+                    tone: 'danger',
+                    text: res.problem?.detail || 'Custody update rejected.',
+                  });
+                  return;
+                }
+              }
               onRecordAudit({
                 eventKey: `AUD-${Date.now().toString().slice(-5)}`,
                 actor: roleCode.toLowerCase(),
                 role: roleCode,
-                command: 'logistics.custody.transition',
+                command: 'parcels.m16-p03.scan-transfer',
                 decision: 'ALLOW',
                 reason: `${scanInput}_TO_${parcelStatus}`,
               });
               setConfirmBanner({
                 tone: 'success',
-                text: `Waybill ${scanInput} transitioned to ${parcelStatus} at ${formatDoualaDateTime(new Date().toISOString(), locale)}.`,
+                text: `Waybill ${scanInput} updated to ${parcelStatus.replace(/_/g, ' ')}.`,
               });
             }}
             className="erp-btn-primary"
           >
-            Record Custody Handshake
+            Update Parcel Status
           </button>
         </div>
       )}
 
       {surface === 'WORKSHOP-WORKSPACE' && (
-        <div className="erp-panel p-5 space-y-3 text-xs max-w-2xl">
-          <h2 className="text-sm font-bold text-[#172B3A]">
-            Assigned Work Order {SYNTHETIC_WORK_ORDERS[0].id} (Bus {SYNTHETIC_WORK_ORDERS[0].vehiclePlate})
+        <div className="erp-panel p-5 space-y-4 text-sm max-w-2xl">
+          <h2 className="text-base font-bold text-[#172B3A]">
+            Work Order {SYNTHETIC_WORK_ORDERS[0].id} · Coach {SYNTHETIC_WORK_ORDERS[0].vehiclePlate}
           </h2>
           <p className="text-[#465A69]">
-            {SYNTHETIC_WORK_ORDERS[0].summary}. Separation of Duties: Mechanic logs parts/labor and submits, while SAFETY_OFFICER performs independent roadworthiness release.
+            {SYNTHETIC_WORK_ORDERS[0].summary}. Once completed, submit to a Safety Officer for independent roadworthiness clearance.
           </p>
           <button
             type="button"
-            onClick={() => {
+            onClick={async () => {
+              if (backendStatus === 'JAVA_CONNECTED') {
+                const res = await executeModuleCommandApi(
+                  'M24',
+                  'maintenance.m24-p02.submit-for-release',
+                  { workOrderId: SYNTHETIC_WORK_ORDERS[0].id },
+                  false
+                );
+                if (!res.ok) {
+                  setConfirmBanner({
+                    tone: 'danger',
+                    text: res.problem?.detail || 'Work order submission rejected.',
+                  });
+                  return;
+                }
+              }
               onRecordAudit({
                 eventKey: `AUD-${Date.now().toString().slice(-5)}`,
                 actor: roleCode.toLowerCase(),
                 role: roleCode,
                 command: 'maintenance.wo.submit-for-release',
                 decision: 'ALLOW',
-                reason: `${SYNTHETIC_WORK_ORDERS[0].id}_HANDOFF_TO_SAFETY`,
+                reason: `${SYNTHETIC_WORK_ORDERS[0].id}_HANDOFF`,
               });
               setConfirmBanner({
                 tone: 'success',
-                text: 'Work order submitted to SAFETY_OFFICER for independent roadworthiness release (maker != checker verified).',
+                text: 'Work order submitted to Safety Officer for roadworthiness sign-off.',
               });
             }}
             className="erp-btn-primary"
           >
-            Submit for Independent Safety Release
+            Submit for Safety Release
           </button>
         </div>
       )}
 
       {surface === 'EMPLOYEE-SELF-SERVICE' && (
-        <div className="erp-panel p-5 space-y-4 text-xs max-w-2xl">
-          <h2 className="text-sm font-bold text-[#172B3A]">
-            My Own Employee Profile & Leave Request ({SYNTHETIC_EMPLOYEES[0].code})
+        <div className="erp-panel p-5 space-y-4 text-sm max-w-2xl">
+          <h2 className="text-base font-bold text-[#172B3A]">
+            My Profile & Leave Request
           </h2>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 erp-panel-muted p-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 erp-panel-muted p-4">
             <div><span className="text-[#465A69]">Employee:</span> <strong>{SYNTHETIC_EMPLOYEES[0].fullName}</strong></div>
-            <div><span className="text-[#465A69]">Net Base Pay:</span> <strong className="tabular-nums">{formatXaf(SYNTHETIC_EMPLOYEES[0].baseSalaryXaf, locale)}</strong></div>
-            <div><span className="text-[#465A69]">Annual Leave Balance:</span> <strong className="tabular-nums">14 Days</strong></div>
+            <div><span className="text-[#465A69]">Base Pay:</span> <strong className="tabular-nums">{formatXaf(SYNTHETIC_EMPLOYEES[0].baseSalaryXaf, locale)}</strong></div>
+            <div><span className="text-[#465A69]">Leave Balance:</span> <strong className="tabular-nums">14 Days</strong></div>
           </div>
           <div className="flex flex-wrap items-end gap-3">
             <div>
-              <label htmlFor="ess-leave-days" className="block font-semibold mb-1">Request Leave Days</label>
+              <label htmlFor="ess-leave-days" className="block font-semibold mb-1">Leave Days Requested</label>
               <input
                 id="ess-leave-days"
                 type="number"
@@ -947,12 +1173,27 @@ export const FieldRoleSurface: React.FC<{
                 max="14"
                 value={leaveDays}
                 onChange={(e) => setLeaveDays(e.target.value)}
-                className="erp-input w-32 tabular-nums"
+                className="erp-input w-36 tabular-nums"
               />
             </div>
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
+                if (backendStatus === 'JAVA_CONNECTED') {
+                  const res = await executeModuleCommandApi(
+                    'M36',
+                    'ess.m36-p01.request-leave',
+                    { days: Number(leaveDays) },
+                    false
+                  );
+                  if (!res.ok) {
+                    setConfirmBanner({
+                      tone: 'danger',
+                      text: res.problem?.detail || 'Leave request rejected.',
+                    });
+                    return;
+                  }
+                }
                 onRecordAudit({
                   eventKey: `AUD-${Date.now().toString().slice(-5)}`,
                   actor: 'emp-0012',
@@ -963,7 +1204,7 @@ export const FieldRoleSurface: React.FC<{
                 });
                 setConfirmBanner({
                   tone: 'success',
-                  text: `Submitted ${leaveDays}-day leave request to HR_MANAGER for approval.`,
+                  text: `Submitted ${leaveDays}-day leave request to HR Manager.`,
                 });
               }}
               className="erp-btn-primary"
@@ -973,14 +1214,6 @@ export const FieldRoleSurface: React.FC<{
           </div>
         </div>
       )}
-
-      <div className="erp-panel p-4 flex items-center justify-between text-xs text-[#465A69]">
-        <div className="flex items-center gap-2">
-          <Smartphone className="w-4 h-4 text-[#17446B]" />
-          <span>Companion Native Surface shares identical OpenAPI 3.1 endpoints & authorization policies.</span>
-        </div>
-        <span className="tabular-nums">{SYNTHETIC_BRANCHES.length} Branches Active</span>
-      </div>
     </div>
   );
 };

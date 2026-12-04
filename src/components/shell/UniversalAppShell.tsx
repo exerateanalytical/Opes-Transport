@@ -8,12 +8,21 @@ import {
   AuditChainEntry,
 } from '../../data/domainSeedData';
 import { getRoleWorkspace, canRoleReadPage } from '../../auth/rbacEngine';
-import { probeJavaBackend, BackendConnectionStatus } from '../../api/erpClient';
-import { LocaleCode, formatXaf, t } from '../../i18n/translations';
 import {
-  BackendUnavailableBanner,
-  OfflineGateBanner,
-} from '../ui/SharedPrimitives';
+  clearInMemorySession,
+  completePkceCallback,
+  getAccessToken,
+  getOidcConfig,
+  startPkceLogin,
+} from '../../auth/oidcClient';
+import {
+  BackendConnectionStatus,
+  claimWorkspaceTask,
+  probeJavaBackend,
+  switchWorkspaceContext,
+} from '../../api/erpClient';
+import { LocaleCode, formatXaf, t } from '../../i18n/translations';
+import { FeedbackBanner, OfflineGateBanner } from '../ui/SharedPrimitives';
 import { RoleWorkspaceView } from '../workspaces/RoleWorkspaceView';
 import { ModulePageRenderer } from '../modules/ModulePageRenderer';
 import {
@@ -22,34 +31,32 @@ import {
   FieldRoleSurface,
   AppSurfaceId,
 } from '../surfaces/SurfaceWorkspaces';
-import { BackendArchitectureView } from '../spec/BackendArchitectureView';
 import {
   Menu,
   X,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
-  LockKeyhole,
   Bell,
-  Wifi,
-  WifiOff,
   LayoutDashboard,
+  KeyRound,
+  LogOut,
 } from 'lucide-react';
 
 type ShellRouteMode =
   | { kind: 'ROLE_HOME' }
   | { kind: 'MODULE'; moduleId: string; pageId?: string }
-  | { kind: 'SURFACE'; surface: Exclude<AppSurfaceId, 'WEB-ERP'> }
-  | { kind: 'BACKEND_ARTIFACTS' };
+  | { kind: 'SURFACE'; surface: Exclude<AppSurfaceId, 'WEB-ERP'> };
 
 export const UniversalAppShell: React.FC = () => {
   const [roleCode, setRoleCode] = useState<string>('HQ_EXEC');
   const [branchId, setBranchId] = useState<string>(SYNTHETIC_BRANCHES[0].id);
   const [locale, setLocale] = useState<LocaleCode>('fr-CM');
-  const [isOffline, setIsOffline] = useState<boolean>(false);
+  const [isOffline, setIsOffline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  );
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
-  const [showAllModulesForAudit, setShowAllModulesForAudit] = useState<boolean>(false);
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [notificationsOpen, setNotificationsOpen] = useState<boolean>(false);
   const [fieldSurface, setFieldSurface] = useState<
@@ -57,15 +64,46 @@ export const UniversalAppShell: React.FC = () => {
   >('CREW-WORKSPACE');
   const [route, setRoute] = useState<ShellRouteMode>({ kind: 'ROLE_HOME' });
   const [backendStatus, setBackendStatus] = useState<BackendConnectionStatus>('CHECKING');
+  const [oidcNotice, setOidcNotice] = useState<{ tone: 'info' | 'warning' | 'success'; text: string } | null>(null);
+  const [oidcAuthenticated, setOidcAuthenticated] = useState<boolean>(() => Boolean(getAccessToken()));
 
   const [tasks, setTasks] = useState<WorkflowTaskItem[]>(SYNTHETIC_TASKS);
   const [auditChain, setAuditChain] = useState<AuditChainEntry[]>(INITIAL_AUDIT_CHAIN);
-  const [lastSyncIso] = useState<string>('2026-12-03T14:40:00+01:00');
+  const [lastSyncIso, setLastSyncIso] = useState<string>(() => new Date().toISOString());
 
   const notifRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    probeJavaBackend().then(setBackendStatus);
+    const onOnline = () => {
+      setIsOffline(false);
+      setLastSyncIso(new Date().toISOString());
+      void probeJavaBackend().then(setBackendStatus);
+    };
+    const onOffline = () => setIsOffline(true);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    if (code) {
+      completePkceCallback(code).then((res) => {
+        window.history.replaceState({}, document.title, window.location.pathname);
+        if (res.ok) {
+          setOidcAuthenticated(true);
+          setOidcNotice({ tone: 'success', text: 'Signed in securely.' });
+        } else {
+          setOidcNotice({ tone: 'warning', text: res.error || 'Sign-in could not be completed.' });
+        }
+        void probeJavaBackend().then(setBackendStatus);
+      });
+    } else {
+      void probeJavaBackend().then(setBackendStatus);
+    }
+
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
   }, []);
 
   useEffect(() => {
@@ -89,8 +127,7 @@ export const UniversalAppShell: React.FC = () => {
   const currentWs = getRoleWorkspace(roleCode);
   const currentActorId = `USER-${roleCode}-01`;
 
-  const showErpSidebar =
-    route.kind === 'ROLE_HOME' || route.kind === 'MODULE' || route.kind === 'BACKEND_ARTIFACTS';
+  const showErpSidebar = route.kind === 'ROLE_HOME' || route.kind === 'MODULE';
 
   const scopedTasks = tasks.filter(
     (tk) =>
@@ -111,18 +148,20 @@ export const UniversalAppShell: React.FC = () => {
     ]);
   };
 
-  // UX-SEC-002 Section 3 Routing: Role switch aborts pending state & routes to role workspace entry
   const handleRoleSwitch = (nextRole: string) => {
     setRoleCode(nextRole);
     setNotificationsOpen(false);
     setMobileMenuOpen(false);
+    if (backendStatus === 'JAVA_CONNECTED') {
+      void switchWorkspaceContext(nextRole, branchId);
+    }
     recordAudit({
       eventKey: `AUD-${Date.now().toString().slice(-5)}`,
-      actor: `${nextRole.toLowerCase()}.demo`,
+      actor: `${nextRole.toLowerCase()}.user`,
       role: nextRole,
       command: 'workspace.context.switch',
       decision: 'ALLOW',
-      reason: `ACTING_ROLE_${nextRole}_CACHE_CLEARED`,
+      reason: `ROLE_SWITCH_${nextRole}`,
     });
 
     if (nextRole === 'PUBLIC') {
@@ -149,12 +188,16 @@ export const UniversalAppShell: React.FC = () => {
   };
 
   const handleClaimTask = (taskId: string) => {
+    const currentTask = tasks.find((tk) => tk.id === taskId);
+    if (backendStatus === 'JAVA_CONNECTED' && currentTask) {
+      void claimWorkspaceTask(taskId, currentTask.version);
+    }
     setTasks((prev) =>
       prev.map((tk) => (tk.id === taskId ? { ...tk, status: 'CLAIMED', version: tk.version + 1 } : tk))
     );
     recordAudit({
       eventKey: `AUD-${Date.now().toString().slice(-5)}`,
-      actor: `${roleCode.toLowerCase()}.demo`,
+      actor: `${roleCode.toLowerCase()}.user`,
       role: roleCode,
       command: 'workspace.tasks.claim',
       decision: 'ALLOW',
@@ -168,7 +211,7 @@ export const UniversalAppShell: React.FC = () => {
     );
     recordAudit({
       eventKey: `AUD-${Date.now().toString().slice(-5)}`,
-      actor: `${roleCode.toLowerCase()}.demo`,
+      actor: `${roleCode.toLowerCase()}.user`,
       role: roleCode,
       command: `authorization.approval.${decision.toLowerCase()}`,
       decision: 'ALLOW',
@@ -186,77 +229,66 @@ export const UniversalAppShell: React.FC = () => {
   const navContent = (
     <div className="flex flex-col h-full bg-white border-r border-[#D6DFE7]">
       {!sidebarCollapsed && (
-        <div className="p-3 border-b border-[#D6DFE7] space-y-2">
+        <div className="p-3.5 border-b border-[#D6DFE7]">
           <div className="relative">
-            <Search className="w-4 h-4 text-[#465A69] absolute left-2.5 top-3" aria-hidden="true" />
+            <Search className="w-4 h-4 text-[#465A69] absolute left-3 top-3.5" aria-hidden="true" />
             <input
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder={t(locale, 'searchPlaceholder')}
               aria-label={t(locale, 'searchPlaceholder')}
-              className="erp-input w-full pl-8 pr-8 text-xs"
+              className="erp-input w-full pl-9 pr-9 text-sm"
             />
             {searchTerm && (
               <button
                 type="button"
                 onClick={() => setSearchTerm('')}
                 aria-label="Clear search"
-                className="absolute right-2 top-2.5 p-1 text-[#465A69] hover:text-[#172B3A]"
+                className="absolute right-2.5 top-3 p-1 text-[#465A69] hover:text-[#172B3A]"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-4 h-4" />
               </button>
             )}
           </div>
-          <label className="flex items-center gap-2 text-xs text-[#465A69] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={showAllModulesForAudit}
-              onChange={(e) => setShowAllModulesForAudit(e.target.checked)}
-              className="w-4 h-4"
-            />
-            <span>{t(locale, 'showWithheldModules')}</span>
-          </label>
         </div>
       )}
 
-      <div className="p-2 border-b border-[#D6DFE7]">
+      <div className="p-2.5 border-b border-[#D6DFE7]">
         <button
           type="button"
           onClick={() => {
             setRoute({ kind: 'ROLE_HOME' });
             setMobileMenuOpen(false);
           }}
-          className={`w-full min-h-[44px] flex items-center gap-2.5 px-3 rounded-[6px] text-xs font-semibold ${
+          className={`w-full min-h-[48px] flex items-center gap-3 px-3 rounded-[6px] text-sm font-semibold ${
             route.kind === 'ROLE_HOME'
               ? 'bg-[#17446B] text-white'
               : 'text-[#172B3A] hover:bg-[#EDF2F6]'
           }`}
         >
-          <LayoutDashboard className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <LayoutDashboard className="w-5 h-5 shrink-0" aria-hidden="true" />
           {!sidebarCollapsed && <span className="truncate">{currentWs.title}</span>}
         </button>
       </div>
 
-      <nav aria-label="Module navigation" className="flex-1 overflow-y-auto p-2.5 space-y-4">
+      <nav aria-label="Workspace modules" className="flex-1 overflow-y-auto p-3 space-y-5">
         {SPEC_DATA.navigationGroups.map((grp) => {
           const mods = grp.modules
             .map((id) => SPEC_DATA.modules.find((m) => m.id === id))
             .filter((m): m is NonNullable<typeof m> => Boolean(m))
             .filter((m) => {
+              if (!isModuleReadable(m.id)) return false;
+              if (!q) return true;
               const modPages = SPEC_DATA.pages.filter((p) => p.moduleId === m.id);
-              const matchesSearch =
-                !q ||
-                m.id.toLowerCase().includes(q) ||
+              return (
                 m.name.toLowerCase().includes(q) ||
                 modPages.some(
                   (p) =>
-                    p.pageId.toLowerCase().includes(q) ||
                     p.title.toLowerCase().includes(q) ||
                     p.route.toLowerCase().includes(q)
-                );
-              if (!matchesSearch) return false;
-              return showAllModulesForAudit || isModuleReadable(m.id);
+                )
+              );
             });
 
           if (mods.length === 0) return null;
@@ -264,19 +296,18 @@ export const UniversalAppShell: React.FC = () => {
           return (
             <div key={grp.label} className="space-y-1">
               {!sidebarCollapsed && (
-                <div className="px-2 text-xs font-bold text-[#465A69]">
+                <div className="px-2.5 text-xs font-bold text-[#465A69]">
                   {grp.label}
                 </div>
               )}
               <div className="space-y-0.5">
                 {mods.map((mod) => {
-                  const readable = isModuleReadable(mod.id);
                   const active = route.kind === 'MODULE' && route.moduleId === mod.id;
                   const matchingPage = q
                     ? SPEC_DATA.pages.find(
                         (p) =>
                           p.moduleId === mod.id &&
-                          (p.pageId.toLowerCase().includes(q) || p.title.toLowerCase().includes(q))
+                          p.title.toLowerCase().includes(q)
                       )
                     : undefined;
                   return (
@@ -287,20 +318,14 @@ export const UniversalAppShell: React.FC = () => {
                         setRoute({ kind: 'MODULE', moduleId: mod.id, pageId: matchingPage?.pageId });
                         setMobileMenuOpen(false);
                       }}
-                      title={`${mod.id}: ${mod.name}`}
-                      className={`w-full min-h-[40px] flex items-center justify-between gap-2 px-2.5 rounded-[6px] text-xs text-left ${
+                      title={mod.name}
+                      className={`w-full min-h-[44px] flex items-center px-3 rounded-[6px] text-sm text-left ${
                         active
                           ? 'bg-[#17446B] text-white font-semibold'
                           : 'text-[#172B3A] hover:bg-[#EDF2F6]'
                       }`}
                     >
-                      <span className="truncate">
-                        <span className="tabular-nums font-bold mr-1.5">{mod.id}</span>
-                        {!sidebarCollapsed && mod.name}
-                      </span>
-                      {!readable && !sidebarCollapsed && (
-                        <LockKeyhole className="w-3.5 h-3.5 shrink-0 opacity-70" aria-hidden="true" />
-                      )}
+                      <span className="truncate">{sidebarCollapsed ? mod.name.slice(0, 2) : mod.name}</span>
                     </button>
                   );
                 })}
@@ -350,12 +375,13 @@ export const UniversalAppShell: React.FC = () => {
         ['CREW-WORKSPACE', 'LOGISTICS-WORKSPACE', 'WORKSHOP-WORKSPACE', 'EMPLOYEE-SELF-SERVICE'].includes(route.surface),
       onClick: () => setRoute({ kind: 'SURFACE', surface: fieldSurface }),
     },
-    {
-      id: 'SPEC',
-      label: t(locale, 'navJavaSpec'),
-      active: route.kind === 'BACKEND_ARTIFACTS',
-      onClick: () => setRoute({ kind: 'BACKEND_ARTIFACTS' }),
-    },
+  ];
+
+  const fieldTabs: { id: 'CREW-WORKSPACE' | 'LOGISTICS-WORKSPACE' | 'WORKSHOP-WORKSPACE' | 'EMPLOYEE-SELF-SERVICE'; label: string }[] = [
+    { id: 'CREW-WORKSPACE', label: 'Crew Duty' },
+    { id: 'LOGISTICS-WORKSPACE', label: 'Parcel & Warehouse' },
+    { id: 'WORKSHOP-WORKSPACE', label: 'Workshop & Garage' },
+    { id: 'EMPLOYEE-SELF-SERVICE', label: 'My Profile & Leave' },
   ];
 
   return (
@@ -364,16 +390,10 @@ export const UniversalAppShell: React.FC = () => {
         {t(locale, 'skipToContent')}
       </a>
 
-      <BackendUnavailableBanner
-        status={backendStatus}
-        locale={locale}
-        onInspectBackend={() => setRoute({ kind: 'BACKEND_ARTIFACTS' })}
-      />
       <OfflineGateBanner isOffline={isOffline} locale={locale} lastSyncIso={lastSyncIso} />
 
-      {/* 64px Unified Top Bar */}
-      <header className="h-16 bg-white border-b border-[#D6DFE7] px-3 sm:px-4 flex items-center justify-between gap-3 sticky top-0 z-30 no-print">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <header className="min-h-[76px] bg-white border-b border-[#D6DFE7] px-4 sm:px-6 py-2 flex items-center justify-between gap-4 sticky top-0 z-30 no-print">
+        <div className="flex items-center gap-3 min-w-0">
           {showErpSidebar && (
             <>
               <button
@@ -389,31 +409,29 @@ export const UniversalAppShell: React.FC = () => {
                 type="button"
                 onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
                 aria-label="Collapse sidebar"
-                className="hidden lg:flex min-h-[40px] min-w-[40px] items-center justify-center border border-[#D6DFE7] rounded-[6px] hover:bg-[#EDF2F6]"
+                className="hidden lg:flex min-h-[44px] min-w-[44px] items-center justify-center border border-[#D6DFE7] rounded-[6px] hover:bg-[#EDF2F6]"
               >
-                {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+                {sidebarCollapsed ? <PanelLeftOpen className="w-5 h-5" /> : <PanelLeftClose className="w-5 h-5" />}
               </button>
             </>
           )}
 
-          {/* Brand Zone: Clean Single Text Wordmark */}
           <button
             type="button"
             onClick={() => setRoute({ kind: 'ROLE_HOME' })}
-            className="text-lg font-bold text-[#172B3A] whitespace-nowrap shrink-0 text-left"
+            className="text-xl font-bold text-[#172B3A] whitespace-nowrap shrink-0 text-left"
           >
             {t(locale, 'appName')}
           </button>
         </div>
 
-        {/* Desktop Surface Tabs */}
-        <nav aria-label="Surface navigation" className="hidden lg:flex items-center gap-4 text-xs font-semibold text-[#465A69]">
+        <nav aria-label="Surface navigation" className="hidden lg:flex items-center gap-5 text-sm font-semibold text-[#465A69]">
           {surfaceLinks.map((lnk) => (
             <button
               key={lnk.id}
               type="button"
               onClick={lnk.onClick}
-              className={`whitespace-nowrap shrink-0 py-1.5 border-b-2 ${
+              className={`whitespace-nowrap shrink-0 py-2 border-b-2 ${
                 lnk.active ? 'border-[#17446B] text-[#172B3A]' : 'border-transparent hover:text-[#172B3A]'
               }`}
             >
@@ -422,17 +440,16 @@ export const UniversalAppShell: React.FC = () => {
           ))}
         </nav>
 
-        {/* ScopeSwitcher (37 Roles + 5 Branches), Locale, Offline & Notifications */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2.5 shrink-0">
           <select
             aria-label={t(locale, 'actingRole')}
             value={roleCode}
             onChange={(e) => handleRoleSwitch(e.target.value)}
-            className="erp-input text-xs font-semibold max-w-[155px] sm:max-w-[185px]"
+            className="erp-input text-sm font-semibold max-w-[170px] sm:max-w-[220px]"
           >
             {SPEC_DATA.roleWorkspaces.map((rw) => (
               <option key={rw.role} value={rw.role}>
-                {rw.role} — {rw.title}
+                {rw.title}
               </option>
             ))}
           </select>
@@ -441,11 +458,11 @@ export const UniversalAppShell: React.FC = () => {
             aria-label={t(locale, 'branchScope')}
             value={branchId}
             onChange={(e) => setBranchId(e.target.value)}
-            className="hidden sm:block erp-input text-xs font-semibold max-w-[135px]"
+            className="hidden xl:block erp-input text-sm font-semibold max-w-[175px]"
           >
             {SYNTHETIC_BRANCHES.map((b) => (
               <option key={b.id} value={b.id}>
-                {b.code} ({b.city})
+                {b.city}
               </option>
             ))}
           </select>
@@ -454,24 +471,31 @@ export const UniversalAppShell: React.FC = () => {
             type="button"
             onClick={() => setLocale(locale === 'fr-CM' ? 'en-CM' : 'fr-CM')}
             aria-label="Switch language FR/EN"
-            className="erp-btn-secondary px-2.5 text-xs tabular-nums"
+            className="erp-btn-secondary px-3 text-sm tabular-nums"
           >
             {locale === 'fr-CM' ? 'FR' : 'EN'}
           </button>
 
           <button
             type="button"
-            onClick={() => setIsOffline(!isOffline)}
-            aria-label="Toggle offline simulation"
-            title={isOffline ? 'Switch to online' : 'Test offline lease protection'}
-            className={`min-h-[44px] px-2.5 border rounded-[6px] text-xs font-semibold inline-flex items-center gap-1.5 ${
-              isOffline
-                ? 'bg-[#FCECEC] text-[#A12222] border-[#E8B8B8]'
-                : 'bg-white text-[#172B3A] border-[#D6DFE7]'
-            }`}
+            onClick={async () => {
+              if (oidcAuthenticated) {
+                clearInMemorySession();
+                setOidcAuthenticated(false);
+                setOidcNotice({ tone: 'info', text: 'Signed out.' });
+                return;
+              }
+              const res = await startPkceLogin();
+              if (!res.redirected && res.error) {
+                setOidcNotice({ tone: 'warning', text: res.error });
+              }
+            }}
+            aria-label={oidcAuthenticated ? 'Sign out' : 'Sign in'}
+            title={getOidcConfig().configured ? 'Sign in' : 'SSO sign-in'}
+            className="hidden sm:inline-flex min-h-[48px] px-3 border border-[#D6DFE7] rounded-[6px] bg-white hover:bg-[#EDF2F6] text-sm font-semibold items-center gap-2 text-[#172B3A]"
           >
-            {isOffline ? <WifiOff className="w-4 h-4" /> : <Wifi className="w-4 h-4 text-[#176448]" />}
-            <span className="hidden md:inline">{isOffline ? 'Offline' : 'Online'}</span>
+            {oidcAuthenticated ? <LogOut className="w-4 h-4 text-[#176448]" /> : <KeyRound className="w-4 h-4" />}
+            <span className="hidden 2xl:inline">{oidcAuthenticated ? 'Sign Out' : 'Sign In'}</span>
           </button>
 
           <div className="relative" ref={notifRef}>
@@ -480,11 +504,11 @@ export const UniversalAppShell: React.FC = () => {
               onClick={() => setNotificationsOpen(!notificationsOpen)}
               aria-label="Notifications inbox"
               aria-expanded={notificationsOpen}
-              className="min-h-[44px] px-2.5 flex items-center justify-center gap-1 border border-[#D6DFE7] rounded-[6px] bg-white hover:bg-[#EDF2F6]"
+              className="min-h-[48px] px-3 flex items-center justify-center gap-1.5 border border-[#D6DFE7] rounded-[6px] bg-white hover:bg-[#EDF2F6]"
             >
               <Bell className="w-4 h-4" />
               {scopedTasks.length > 0 && (
-                <span className="tabular-nums text-xs font-bold text-[#17446B]">
+                <span className="tabular-nums text-sm font-bold text-[#17446B]">
                   {scopedTasks.length}
                 </span>
               )}
@@ -496,8 +520,8 @@ export const UniversalAppShell: React.FC = () => {
                 className="absolute right-0 mt-2 w-80 bg-white border border-[#D6DFE7] rounded-[8px] p-4 z-50 space-y-3"
               >
                 <div className="flex items-center justify-between border-b border-[#EDF2F6] pb-2">
-                  <div className="text-xs font-bold text-[#172B3A]">
-                    {t(locale, 'notificationsTitle')} ({roleCode} · {branchId})
+                  <div className="text-sm font-bold text-[#172B3A]">
+                    {t(locale, 'notificationsTitle')}
                   </div>
                   <button
                     type="button"
@@ -509,7 +533,7 @@ export const UniversalAppShell: React.FC = () => {
                   </button>
                 </div>
                 {scopedTasks.length === 0 ? (
-                  <p className="text-xs text-[#465A69]">{t(locale, 'noNotifications')}</p>
+                  <p className="text-sm text-[#465A69]">{t(locale, 'noNotifications')}</p>
                 ) : (
                   <ul className="space-y-2 max-h-64 overflow-y-auto">
                     {scopedTasks.map((tk) => (
@@ -520,11 +544,11 @@ export const UniversalAppShell: React.FC = () => {
                             setNotificationsOpen(false);
                             setRoute({ kind: 'MODULE', moduleId: tk.ownerModule });
                           }}
-                          className="w-full text-left p-2.5 bg-[#F6F8FA] hover:bg-[#EAF2FA] border border-[#D6DFE7] rounded-[6px] text-xs space-y-0.5"
+                          className="w-full text-left p-3 bg-[#F6F8FA] hover:bg-[#EAF2FA] border border-[#D6DFE7] rounded-[6px] text-sm space-y-1"
                         >
                           <div className="font-semibold text-[#172B3A]">{tk.title}</div>
-                          <div className="text-[#465A69] flex justify-between tabular-nums">
-                            <span>{tk.ownerModule} · {tk.subjectRef}</span>
+                          <div className="text-[#465A69] text-xs flex justify-between tabular-nums">
+                            <span>{tk.subjectRef}</span>
                             {tk.amountXaf && <span>{formatXaf(tk.amountXaf, locale)}</span>}
                           </div>
                         </button>
@@ -538,21 +562,20 @@ export const UniversalAppShell: React.FC = () => {
         </div>
       </header>
 
-      {/* Main Responsive Shell Grid */}
       <div className="flex-1 flex min-w-0">
         {showErpSidebar && (
           <aside
             className={`hidden lg:block shrink-0 transition-all ${
-              sidebarCollapsed ? 'w-16' : 'w-[248px]'
+              sidebarCollapsed ? 'w-16' : 'w-[288px]'
             } no-print`}
           >
-            <div className="sticky top-16 h-[calc(100vh-4rem)]">{navContent}</div>
+            <div className="sticky top-[76px] h-[calc(100vh-76px)]">{navContent}</div>
           </aside>
         )}
 
         {showErpSidebar && mobileMenuOpen && (
           <div className="fixed inset-0 z-50 lg:hidden flex">
-            <div className="w-72 max-w-[85vw] h-full bg-white">{navContent}</div>
+            <div className="w-80 max-w-[85vw] h-full bg-white">{navContent}</div>
             <div
               className="flex-1 bg-[#172B3A]/40"
               onClick={() => setMobileMenuOpen(false)}
@@ -561,22 +584,29 @@ export const UniversalAppShell: React.FC = () => {
           </div>
         )}
 
-        {/* Primary Workspace Content */}
         <main id="main-content" className="flex-1 min-w-0 p-4 sm:p-6">
           <div className="max-w-[1440px] mx-auto space-y-6">
-            {/* Compact Mobile Surface Switcher (< lg) */}
-            <div className="lg:hidden flex flex-wrap gap-1.5 no-print">
+            <div className="lg:hidden flex flex-wrap gap-2 no-print">
               {surfaceLinks.map((lnk) => (
                 <button
                   key={lnk.id}
                   type="button"
                   onClick={lnk.onClick}
-                  className={lnk.active ? 'erp-btn-primary text-xs' : 'erp-btn-secondary text-xs'}
+                  className={lnk.active ? 'erp-btn-primary text-sm' : 'erp-btn-secondary text-sm'}
                 >
                   {lnk.label}
                 </button>
               ))}
             </div>
+
+            {oidcNotice && (
+              <FeedbackBanner
+                tone={oidcNotice.tone}
+                text={oidcNotice.text}
+                dismissLabel={t(locale, 'dismiss')}
+                onDismiss={() => setOidcNotice(null)}
+              />
+            )}
 
             {route.kind === 'ROLE_HOME' && (
               <RoleWorkspaceView
@@ -604,6 +634,7 @@ export const UniversalAppShell: React.FC = () => {
                 branchId={branchId}
                 locale={locale}
                 isOffline={isOffline}
+                backendStatus={backendStatus}
                 auditChain={auditChain}
                 onBack={() => setRoute({ kind: 'ROLE_HOME' })}
                 onRecordAudit={recordAudit}
@@ -616,6 +647,7 @@ export const UniversalAppShell: React.FC = () => {
                 roleCode={roleCode}
                 locale={locale}
                 isOffline={isOffline}
+                backendStatus={backendStatus}
                 onRecordAudit={recordAudit}
               />
             )}
@@ -625,6 +657,7 @@ export const UniversalAppShell: React.FC = () => {
                 <PublicWebAndCustomerSurface
                   mode={route.surface}
                   locale={locale}
+                  backendStatus={backendStatus}
                   onRecordAudit={recordAudit}
                 />
               )}
@@ -633,26 +666,19 @@ export const UniversalAppShell: React.FC = () => {
               ['CREW-WORKSPACE', 'LOGISTICS-WORKSPACE', 'WORKSHOP-WORKSPACE', 'EMPLOYEE-SELF-SERVICE'].includes(
                 route.surface
               ) && (
-                <div className="space-y-4">
+                <div className="space-y-5">
                   <div className="flex flex-wrap gap-2">
-                    {(
-                      [
-                        'CREW-WORKSPACE',
-                        'LOGISTICS-WORKSPACE',
-                        'WORKSHOP-WORKSPACE',
-                        'EMPLOYEE-SELF-SERVICE',
-                      ] as const
-                    ).map((s) => (
+                    {fieldTabs.map((tb) => (
                       <button
-                        key={s}
+                        key={tb.id}
                         type="button"
                         onClick={() => {
-                          setFieldSurface(s);
-                          setRoute({ kind: 'SURFACE', surface: s });
+                          setFieldSurface(tb.id);
+                          setRoute({ kind: 'SURFACE', surface: tb.id });
                         }}
-                        className={route.surface === s ? 'erp-btn-primary text-xs' : 'erp-btn-secondary text-xs'}
+                        className={route.surface === tb.id ? 'erp-btn-primary' : 'erp-btn-secondary'}
                       >
-                        {s}
+                        {tb.label}
                       </button>
                     ))}
                   </div>
@@ -666,12 +692,11 @@ export const UniversalAppShell: React.FC = () => {
                     }
                     locale={locale}
                     roleCode={roleCode}
+                    backendStatus={backendStatus}
                     onRecordAudit={recordAudit}
                   />
                 </div>
               )}
-
-            {route.kind === 'BACKEND_ARTIFACTS' && <BackendArchitectureView />}
           </div>
         </main>
       </div>
