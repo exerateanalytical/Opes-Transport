@@ -41,14 +41,20 @@ import {
 import { GeneralLedger } from './GeneralLedger';
 import { FinancialDashboard } from './FinancialDashboard';
 import {
-  AuditTrailModule,
+  AuditTrail,
   useAccountingAutoAuditCapture,
-} from './AuditTrailModule';
+} from './AuditTrail';
 import { DocumentGeneratorCenter } from './DocumentGeneratorCenter';
 import { TaxReconciliation } from './TaxReconciliation';
 import { BankReconciliation } from './BankReconciliation';
 import { RecurringTransactions } from './RecurringTransactions';
-import { FixedAssetRegister } from './FixedAssetRegister';
+import { AssetRegister } from './AssetRegister';
+import { BudgetPlanner } from './BudgetPlanner';
+import {
+  DualFactorSignatureRecord,
+  TransactionApproval,
+  classifyApprovalRequirement,
+} from './TransactionApproval';
 import {
   GeneratedDocumentRecord,
   buildCompleteLiassePdfDocument,
@@ -75,8 +81,10 @@ import {
   FileCheck2,
   FileSpreadsheet,
   FileText,
+  KeyRound,
   Landmark,
   Lock,
+  PieChart,
   Plus,
   Printer,
   Repeat,
@@ -95,6 +103,8 @@ type AccountingTab =
   | 'STATEMENTS'
   | 'ANALYTICAL'
   | 'JOURNALS'
+  | 'APPROVALS'
+  | 'BUDGET'
   | 'RECURRING'
   | 'FIXED_ASSETS'
   | 'COA'
@@ -186,6 +196,8 @@ export const SyscohadaAccountingSuite: React.FC<SyscohadaAccountingSuiteProps> =
   const [periodSnapshots, setPeriodSnapshots] = useState<ImmutablePeriodSnapshot[]>(() =>
     buildInitialSeedSnapshots(INITIAL_FISCAL_PERIODS, INITIAL_SYSCOHADA_ACCOUNTS, INITIAL_SYSCOHADA_JOURNALS)
   );
+  const [highValueThresholdXaf, setHighValueThresholdXaf] = useState<number>(5000000);
+  const [approvalRecords, setApprovalRecords] = useState<Record<string, DualFactorSignatureRecord>>({});
   const [generatedDocs, setGeneratedDocs] = useState<GeneratedDocumentRecord[]>([]);
   const [banner, setBanner] = useState<{ tone: 'success' | 'warning' | 'danger' | 'info'; text: string } | null>(null);
 
@@ -1086,7 +1098,96 @@ export const SyscohadaAccountingSuite: React.FC<SyscohadaAccountingSuiteProps> =
       });
       return;
     }
+    const policy = classifyApprovalRequirement(entry, highValueThresholdXaf);
+    const shouldHoldForDualFactor =
+      entry.status === 'POSTED' &&
+      policy.requiresDualFactor &&
+      entry.sourceModule !== 'M37-ASSETS' &&
+      entry.sourceModule !== 'M32-RECURRING' &&
+      !entry.approverName?.includes('2FA');
+
+    if (shouldHoldForDualFactor) {
+      const heldEntry: SyscohadaJournalEntry = {
+        ...entry,
+        status: 'PENDING_APPROVAL',
+        approverId: undefined,
+        approverName: undefined,
+      };
+      setJournals((prev) => [heldEntry, ...prev]);
+      setApprovalRecords((prev) => ({
+        ...prev,
+        [heldEntry.id]: {
+          journalId: heldEntry.id,
+          journalNo: heldEntry.journalNo,
+          amountXaf: policy.amountXaf,
+          triggerReason: policy.triggerReason,
+          requiresDualFactor: true,
+          stage: 'AWAITING_FACTOR_1',
+        },
+      }));
+      setBanner({
+        tone: 'warning',
+        text: `Écriture ${heldEntry.journalNo} (${formatXaf(policy.amountXaf, locale)}) mise en attente de Double Signature Numérique (2FA — ${policy.triggerReason === 'HIGH_VALUE' ? 'Haute Valeur' : 'Ajustement OD'}). Ouvrez l'onglet « Validations 2FA » pour signer.`,
+      });
+      onRecordAudit({
+        eventKey: `HLD-${Date.now().toString().slice(-5)}`,
+        actor: `${roleCode.toLowerCase()}.user`,
+        role: roleCode,
+        command: 'accounting.approval.held-for-2fa',
+        decision: 'ALLOW',
+        reason: `${heldEntry.journalNo}_${policy.triggerReason}_${policy.amountXaf}XAF`,
+      });
+      return;
+    }
+
     setJournals((prev) => [entry, ...prev]);
+  };
+
+  const handleCommitApprovedJournal = (
+    journalId: string,
+    approverSummary: string,
+    certificateHash: string
+  ) => {
+    setJournals((prev) =>
+      prev.map((j) =>
+        j.id === journalId
+          ? {
+              ...j,
+              status: 'POSTED',
+              approverId: `CERT-${certificateHash.slice(0, 8)}`,
+              approverName: approverSummary,
+              hashDigest: certificateHash.slice(0, 32),
+            }
+          : j
+      )
+    );
+    logCustomAuditEvent({
+      category: 'FINANCIAL_TX',
+      module: 'M32-2FA-APPROVAL',
+      actor: approverSummary,
+      role: roleCode,
+      branchId,
+      action: 'gl.journal.committed-with-2fa',
+      entityRef: journals.find((j) => j.id === journalId)?.journalNo || journalId,
+      summary: `Écriture engagée au Grand Livre immuable après double signature numérique (Certificat ${certificateHash.slice(0, 16)}…).`,
+      beforeState: 'PENDING_APPROVAL',
+      afterState: `POSTED (2FA ${certificateHash.slice(0, 12)})`,
+      decision: 'ALLOW',
+      sourceJournalId: journalId,
+    });
+  };
+
+  const handleRejectJournal = (journalId: string, reason: string, rejectedBy: string) => {
+    const target = journals.find((j) => j.id === journalId);
+    setJournals((prev) => prev.filter((j) => j.id !== journalId));
+    onRecordAudit({
+      eventKey: `REJ-${Date.now().toString().slice(-5)}`,
+      actor: rejectedBy,
+      role: roleCode,
+      command: 'accounting.approval.rejected',
+      decision: 'DENY',
+      reason: `${target?.journalNo || journalId}_${reason}`,
+    });
   };
 
   const handleSealPeriodClose = (
@@ -1155,9 +1256,13 @@ export const SyscohadaAccountingSuite: React.FC<SyscohadaAccountingSuiteProps> =
     return b;
   }, [filteredSubledgers]);
 
+  const pendingApprovalCount = journals.filter((j) => j.status === 'PENDING_APPROVAL' || j.status === 'DRAFT').length;
+
   const tabs: { id: AccountingTab; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'ANALYTICS', label: 'Financial Analytics (Recharts)', Icon: BarChart3 },
     { id: 'JOURNALS', label: 'General Ledger (Grand Livre)', Icon: BookOpen },
+    { id: 'APPROVALS', label: `Validations 2FA (${pendingApprovalCount})`, Icon: KeyRound },
+    { id: 'BUDGET', label: 'Budget Annuel & Écarts', Icon: PieChart },
     { id: 'RECURRING', label: 'Écritures Récurrentes', Icon: Repeat },
     { id: 'FIXED_ASSETS', label: 'Immobilisations & Amort.', Icon: Building2 },
     { id: 'STATEMENTS', label: 'États SYSCOHADA & Notes', Icon: Scale },
@@ -2441,6 +2546,45 @@ export const SyscohadaAccountingSuite: React.FC<SyscohadaAccountingSuiteProps> =
         </div>
       )}
 
+      {/* 5A-0. DUAL-FACTOR TRANSACTION APPROVAL WORKFLOW (2FA DIGITAL SIGN-OFF) */}
+      {activeTab === 'APPROVALS' && (
+        <TransactionApproval
+          accounts={accounts}
+          journals={journals}
+          highValueThresholdXaf={highValueThresholdXaf}
+          onChangeThresholdXaf={setHighValueThresholdXaf}
+          approvalRecords={approvalRecords}
+          onUpdateApprovalRecord={(jid, rec) =>
+            setApprovalRecords((prev) => ({ ...prev, [jid]: rec }))
+          }
+          onCommitApprovedJournal={handleCommitApprovedJournal}
+          onRejectJournal={handleRejectJournal}
+          onSubmitForApproval={(entry) => setJournals((prev) => [entry, ...prev])}
+          roleCode={roleCode}
+          branchId={branchId}
+          locale={locale}
+          letterhead={letterhead}
+          onOpenDocument={onOpenDocument}
+          onRecordAudit={onRecordAudit}
+          onDocumentGenerated={handleRecordGeneratedDoc}
+        />
+      )}
+
+      {/* 5A-1. ANNUAL BUDGET PLANNER & REAL-TIME GL VARIANCE ANALYSIS */}
+      {activeTab === 'BUDGET' && (
+        <BudgetPlanner
+          accounts={accounts}
+          journals={journals}
+          roleCode={roleCode}
+          branchId={branchId}
+          locale={locale}
+          letterhead={letterhead}
+          onOpenDocument={onOpenDocument}
+          onRecordAudit={onRecordAudit}
+          onDocumentGenerated={handleRecordGeneratedDoc}
+        />
+      )}
+
       {/* 5A. RECURRING TRANSACTIONS (RENT, SUBSCRIPTIONS, SALARIES, INSURANCE) */}
       {activeTab === 'RECURRING' && (
         <RecurringTransactions
@@ -2460,7 +2604,7 @@ export const SyscohadaAccountingSuite: React.FC<SyscohadaAccountingSuiteProps> =
 
       {/* 5A-2. FIXED ASSET REGISTER & SYSCOHADA DEPRECIATION SCHEDULES */}
       {activeTab === 'FIXED_ASSETS' && (
-        <FixedAssetRegister
+        <AssetRegister
           assets={fixedAssets}
           accounts={accounts}
           journals={journals}
@@ -2807,7 +2951,7 @@ export const SyscohadaAccountingSuite: React.FC<SyscohadaAccountingSuiteProps> =
 
       {/* 9. AUTOMATIC AUDIT TRAIL & CRYPTOGRAPHIC TRACEABILITY */}
       {activeTab === 'AUDIT' && (
-        <AuditTrailModule
+        <AuditTrail
           accounts={accounts}
           journals={journals}
           auditChain={auditChain}

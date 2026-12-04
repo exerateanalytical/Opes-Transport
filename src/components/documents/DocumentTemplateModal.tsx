@@ -53,7 +53,9 @@ export type DocumentTemplateKind =
   | 'BANK_RECONCILIATION'
   | 'PERIOD_CLOSE_SNAPSHOT'
   | 'FIXED_ASSET_REGISTER'
-  | 'RECURRING_SCHEDULE';
+  | 'RECURRING_SCHEDULE'
+  | 'BUDGET_VARIANCE_REPORT'
+  | 'DUAL_APPROVAL_CERTIFICATE';
 
 export interface DocumentTemplatePayload {
   kind: DocumentTemplateKind;
@@ -159,6 +161,8 @@ export const DOCUMENT_KIND_LABELS: Record<DocumentTemplateKind, string> = {
   PERIOD_CLOSE_SNAPSHOT: 'Certificat de Clôture de Période & Snapshot Immuable SHA-256',
   FIXED_ASSET_REGISTER: 'Registre des Immobilisations & Tableau d\'Amortissements SYSCOHADA (Note 3)',
   RECURRING_SCHEDULE: 'Plan des Écritures Récurrentes Automatisées SYSCOHADA',
+  BUDGET_VARIANCE_REPORT: 'Budget Annuel & Analyse des Écarts Réel vs Budget SYSCOHADA',
+  DUAL_APPROVAL_CERTIFICATE: 'Certificat de Double Signature Numérique (Validation Haute Valeur)',
 };
 
 export const DocumentTemplateModal: React.FC<{
