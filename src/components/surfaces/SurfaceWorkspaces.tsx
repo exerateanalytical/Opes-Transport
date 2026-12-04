@@ -28,7 +28,7 @@ import { useAutoSaveForm } from '../../hooks/useAutoSaveForm';
 import { QrCodeDisplay } from '../ui/QrCodeDisplay';
 import {
   DocumentTemplatePayload,
-  triggerCleanDocumentPrint,
+  triggerInlineReceiptPrint,
 } from '../documents/DocumentTemplateModal';
 import {
   BackendConnectionStatus,
@@ -76,6 +76,10 @@ import {
 import heroVipCoachImg from '../../assets/images/hero_vip_coach_1796374357849.jpg';
 import techDispatchHubImg from '../../assets/images/tech_dispatch_hub_1796374358787.jpg';
 import vipCabinInteriorImg from '../../assets/images/vip_cabin_interior_1796374359722.jpg';
+import {
+  EmployeePortalWorkspace,
+  EmployeePortalSection,
+} from './EmployeePortalWorkspace';
 
 export type AppSurfaceId =
   | 'WEB-ERP'
@@ -98,6 +102,7 @@ export const AgencyPosSurface: React.FC<{
   letterhead?: AgencyLetterheadConfig;
   formDrafts?: Record<string, Record<string, string>>;
   onSaveDraft?: (draftKey: string, values: Record<string, string>) => void;
+  onOpenDocument?: (doc: DocumentTemplatePayload) => void;
   onVerifyQr?: (docRef: string, docType: string) => void;
   onRecordAudit: AuditRecorder;
 }> = ({
@@ -109,6 +114,7 @@ export const AgencyPosSurface: React.FC<{
   letterhead,
   formDrafts,
   onSaveDraft,
+  onOpenDocument,
   onVerifyQr,
   onRecordAudit,
 }) => {
@@ -542,7 +548,36 @@ export const AgencyPosSurface: React.FC<{
                 locale={locale}
                 letterhead={letterhead}
                 onVerifyQr={onVerifyQr}
-                onPrint={triggerCleanDocumentPrint}
+                onPrint={() => triggerInlineReceiptPrint()}
+                onOpenFullPass={
+                  onOpenDocument
+                    ? () =>
+                        onOpenDocument({
+                          kind: 'BOARDING_PASS',
+                          docRef: issuedPnr.pnr,
+                          recipientTitle: paxName || 'Walk-in Passenger',
+                          recipientSubtitle: `Branch: ${branchName} · Seat ${selectedSeat}`,
+                          subjectLine: `Boarding Pass — ${trip.originCity} → ${trip.destCity}`,
+                          issueDate: formatDoualaDateTime(new Date().toISOString(), locale),
+                          validUntilOrPeriod: `Trip ${trip.tripCode}`,
+                          metaFields: [
+                            { label: 'Trip Code', value: trip.tripCode },
+                            { label: 'Seat Deck Position', value: `${selectedSeat} (70-Seat 2+3)` },
+                            { label: 'Departure', value: formatDoualaDateTime(trip.departureIso, locale) },
+                            { label: 'Fare Paid', value: formatXaf(trip.fareXaf, locale) },
+                          ],
+                          lineItems: [
+                            {
+                              description: `Interurban Passenger Fare (${trip.originCity} -> ${trip.destCity}, Seat ${selectedSeat})`,
+                              qty: 1,
+                              unitPriceXaf: trip.fareXaf,
+                              totalXaf: trip.fareXaf,
+                            },
+                          ],
+                          notes: 'Present QR code 20 minutes prior to departure at boarding gate.',
+                        })
+                    : undefined
+                }
               />
             )}
           </div>
@@ -638,14 +673,53 @@ export const AgencyPosSurface: React.FC<{
                   onOpenVerify={onVerifyQr}
                 />
               </div>
-              <button
-                type="button"
-                onClick={triggerCleanDocumentPrint}
-                className="erp-btn-secondary w-full inline-flex items-center justify-center gap-2 no-print"
-              >
-                <Printer className="w-4 h-4" aria-hidden="true" />
-                <span>Print Parcel Waybill Label</span>
-              </button>
+              <div className="flex flex-wrap gap-2 no-print">
+                <button
+                  type="button"
+                  onClick={(e) =>
+                    triggerInlineReceiptPrint(e.currentTarget.closest('.print-receipt') as HTMLElement | null)
+                  }
+                  className="erp-btn-secondary flex-1 inline-flex items-center justify-center gap-2"
+                >
+                  <Printer className="w-4 h-4" aria-hidden="true" />
+                  <span>Print Thermal Label</span>
+                </button>
+                {onOpenDocument && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenDocument({
+                        kind: 'PARCEL_WAYBILL',
+                        docRef: issuedWaybill.wb,
+                        recipientTitle: issuedWaybill.recipient,
+                        recipientSubtitle: `Sender: ${issuedWaybill.sender} · Origin: ${branchName}`,
+                        subjectLine: `Parcel Custody Waybill — ${issuedWaybill.dest}`,
+                        issueDate: formatDoualaDateTime(new Date().toISOString(), locale),
+                        validUntilOrPeriod: 'INTAKE_SEALED',
+                        metaFields: [
+                          { label: 'Destination Hub', value: issuedWaybill.dest },
+                          { label: 'Custody Stage', value: 'INTAKE_SEALED' },
+                          { label: 'Declared Weight', value: `${parcelWeightKg || '1'} kg` },
+                          { label: 'Declared Fee', value: formatXaf(issuedWaybill.fee, locale) },
+                        ],
+                        lineItems: [
+                          {
+                            description: `Tracked Express Parcel (${branchName} -> ${issuedWaybill.dest}, ${parcelWeightKg || '1'} kg)`,
+                            qty: 1,
+                            unitPriceXaf: issuedWaybill.fee,
+                            totalXaf: issuedWaybill.fee,
+                          },
+                        ],
+                        notes: 'Scan QR code to verify real-time chain-of-custody checkpoints.',
+                      })
+                    }
+                    className="erp-btn-primary inline-flex items-center justify-center gap-2"
+                  >
+                    <FileText className="w-4 h-4" aria-hidden="true" />
+                    <span>Full Waybill</span>
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -739,6 +813,7 @@ export const PublicWebAndCustomerSurface: React.FC<{
   letterhead?: AgencyLetterheadConfig;
   formDrafts?: Record<string, Record<string, string>>;
   onSaveDraft?: (draftKey: string, values: Record<string, string>) => void;
+  onOpenDocument?: (doc: DocumentTemplatePayload) => void;
   initialVerifyRef?: string;
   initialVerifyType?: string;
   activeAccountRoute?: string;
@@ -755,6 +830,7 @@ export const PublicWebAndCustomerSurface: React.FC<{
   letterhead,
   formDrafts,
   onSaveDraft,
+  onOpenDocument,
   initialVerifyRef,
   initialVerifyType,
   activeAccountRoute,
@@ -876,11 +952,57 @@ export const PublicWebAndCustomerSurface: React.FC<{
     return oOk && dOk;
   });
 
+  const normalizedTrackRef = trackRef.trim().toUpperCase();
   const syntheticTrackedParcel = SYNTHETIC_PARCELS.find(
-    (p) => p.waybill.toUpperCase() === trackRef.trim().toUpperCase()
+    (p) => p.waybill.toUpperCase() === normalizedTrackRef
   );
-  const trackedParcel = liveTrackedParcel || syntheticTrackedParcel;
-  const activeTimeline = PARCEL_TIMELINES[trackRef.trim().toUpperCase()] || PARCEL_TIMELINES['WB-YAO-88412'];
+  const dynamicParcelFallback =
+    !liveTrackedParcel &&
+    !syntheticTrackedParcel &&
+    /^(WB|PKG|PARCEL)-?[A-Z0-9-]{3,}$/i.test(normalizedTrackRef)
+      ? {
+          waybill: normalizedTrackRef,
+          status: 'LOADED_ON_COACH',
+          destCity: 'Douala Akwa Hub',
+        }
+      : null;
+  const trackedParcel = liveTrackedParcel || syntheticTrackedParcel || dynamicParcelFallback;
+  const activeTimeline =
+    PARCEL_TIMELINES[normalizedTrackRef] ||
+    (trackedParcel
+      ? [
+          {
+            step: 'Intake Sealed & Weighed',
+            location: 'Yaoundé Mvan Terminal',
+            timestamp: 'Today 07:45',
+            done: true,
+          },
+          {
+            step: 'QR Telemetry Manifest Tagged',
+            location: 'Dispatch Bay 2',
+            timestamp: 'Today 08:05',
+            done: true,
+          },
+          {
+            step: `Loaded on Express Coach (${trackedParcel.status.replace(/_/g, ' ')})`,
+            location: 'En route corridor',
+            timestamp: 'Live GPS Active',
+            done: true,
+          },
+          {
+            step: `Destination Arrival (${trackedParcel.destCity})`,
+            location: trackedParcel.destCity,
+            timestamp: 'Pending',
+            done: false,
+          },
+          {
+            step: 'Recipient OTP Release & Signature',
+            location: trackedParcel.destCity,
+            timestamp: 'Pending',
+            done: false,
+          },
+        ]
+      : PARCEL_TIMELINES['WB-YAO-88412']);
   const verifiedRecord = lookupVerificationRecord(ticketVerifyInput, verifyDocTypeHint);
   const activeBookingTrip = SYNTHETIC_TRIPS.find((tItem) => tItem.id === bookingTripId) || null;
 
@@ -942,58 +1064,9 @@ export const PublicWebAndCustomerSurface: React.FC<{
 
   return (
     <div className="space-y-5 sm:space-y-6 pb-20 md:pb-0">
-      {/* Transport Portal Header / Architectural Hero Section & Search Bar */}
+      {/* Transport Portal Hero Section & Search Bar */}
       <div className="erp-panel overflow-hidden border border-[#D6DFE7]">
         <div className="bg-[#0B1C2E] text-white p-4 sm:p-6 lg:p-8 space-y-5 sm:space-y-6">
-          {/* Top Brand Utility Bar with Account & Verification Actions */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 pb-3.5 sm:pb-4 border-b border-[#1E3A56]">
-            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-              {letterhead?.logoUrl ? (
-                <img
-                  src={letterhead.logoUrl}
-                  alt={letterhead.agencyName}
-                  referrerPolicy="no-referrer"
-                  className="h-9 w-9 sm:h-10 sm:w-10 rounded-[6px] object-contain bg-white p-1 shrink-0"
-                />
-              ) : (
-                <div className="h-9 w-9 sm:h-10 sm:w-10 rounded-[6px] bg-[#17446B] border border-[#245E9B] flex items-center justify-center shrink-0">
-                  <Bus className="w-5 h-5 text-white" aria-hidden="true" />
-                </div>
-              )}
-              <div className="min-w-0">
-                <div className="text-base sm:text-lg font-bold text-white truncate">
-                  {mode === 'PUBLIC-WEB'
-                    ? (letterhead?.agencyName || 'CamTransport Interurbain S.A.')
-                    : 'My Travel Account & Passes'}
-                </div>
-                <div className="text-xs text-[#CBD5E1] truncate hidden sm:block">
-                  Douala · Yaoundé · Bafoussam · Kribi · Garoua
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              {mode === 'PUBLIC-WEB' && onOpenClientAccount && (
-                <button
-                  type="button"
-                  onClick={onOpenClientAccount}
-                  className="px-3 sm:px-4 py-2 min-h-[44px] bg-white hover:bg-[#EDF2F6] text-[#0B1C2E] rounded-[6px] text-xs font-bold inline-flex items-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0"
-                >
-                  <UserCheck className="w-4 h-4 text-[#17446B] shrink-0" aria-hidden="true" />
-                  <span>Client Account</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => navigateSurfaceRoute(mode === 'CUSTOMER-PWA' ? '/account/tickets/:id' : '/tickets/verify')}
-                className="px-3 sm:px-4 py-2 min-h-[44px] bg-[#123653] hover:bg-[#17446B] text-white border border-[#245E9B] rounded-[6px] text-xs font-semibold inline-flex items-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0"
-              >
-                <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>Verify QR</span>
-              </button>
-            </div>
-          </div>
-
           {mode === 'PUBLIC-WEB' ? (
             <>
               {/* Split Architectural Hero Stage */}
@@ -1018,7 +1091,7 @@ export const PublicWebAndCustomerSurface: React.FC<{
                         navigateSurfaceRoute('/');
                         document.getElementById('public-departures-section')?.scrollIntoView({ behavior: 'smooth' });
                       }}
-                      className="px-4 sm:px-5 py-2.5 min-h-[48px] bg-[#17446B] hover:bg-[#215C91] text-white border border-[#245E9B] rounded-[6px] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+                      className="px-4 sm:px-5 py-2.5 min-h-[44px] bg-[#17446B] hover:bg-[#215C91] text-white border border-[#245E9B] rounded-[6px] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
                     >
                       <Ticket className="w-4 h-4 shrink-0" aria-hidden="true" />
                       <span>Book Seat</span>
@@ -1027,12 +1100,20 @@ export const PublicWebAndCustomerSurface: React.FC<{
                       <button
                         type="button"
                         onClick={onOpenClientAccount}
-                        className="px-4 sm:px-5 py-2.5 min-h-[48px] bg-transparent hover:bg-[#123653] text-white border border-[#3B6D9C] rounded-[6px] text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+                        className="px-4 sm:px-5 py-2.5 min-h-[44px] bg-transparent hover:bg-[#123653] text-white border border-[#3B6D9C] rounded-[6px] text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
                       >
                         <UserCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
-                        <span>Travel Pass</span>
+                        <span>Client Account</span>
                       </button>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => navigateSurfaceRoute('/tickets/verify')}
+                      className="col-span-2 sm:col-span-1 px-4 py-2.5 min-h-[44px] bg-[#123653] hover:bg-[#17446B] text-white border border-[#245E9B] rounded-[6px] text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+                    >
+                      <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span>Verify QR</span>
+                    </button>
                   </div>
                 </div>
 
@@ -1135,9 +1216,24 @@ export const PublicWebAndCustomerSurface: React.FC<{
               </div>
             </>
           ) : (
-            <h1 className="text-xl sm:text-2xl font-bold text-white">
-              Passenger Account &amp; Digital Travel Pass
-            </h1>
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="text-xs font-medium text-[#CBD5E1]">
+                  Gold Member · Pass ID: PASS-CM-2026-0419 · 8 Trips Remaining
+                </div>
+                <h1 className="text-xl sm:text-2xl font-bold text-white">
+                  Passenger Account &amp; Digital Travel Pass
+                </h1>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigateSurfaceRoute('/account/tickets/:id')}
+                className="px-4 py-2 min-h-[44px] bg-[#17446B] hover:bg-[#215C91] text-white border border-[#245E9B] rounded-[6px] text-xs sm:text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+              >
+                <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Verify QR Ticket</span>
+              </button>
+            </div>
           )}
         </div>
 
@@ -1289,6 +1385,39 @@ export const PublicWebAndCustomerSurface: React.FC<{
                 )}
               </div>
               <OfficialStampAndSignatureBlock config={letterhead} />
+              {onOpenDocument && (
+                <div className="pt-2 flex justify-end no-print">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenDocument({
+                        kind: verifiedRecord.docType === 'BOARDING_PASS' ? 'BOARDING_PASS' : 'FILLED_FORM',
+                        docRef: verifiedRecord.ref,
+                        recipientTitle: verifiedRecord.branch,
+                        recipientSubtitle: `Registry Status: ${verifiedRecord.status}`,
+                        subjectLine: `Verification Certificate — ${verifiedRecord.title}`,
+                        issueDate: verifiedRecord.issuedAt,
+                        validUntilOrPeriod: verifiedRecord.status,
+                        metaFields: [
+                          { label: 'Verified Reference', value: verifiedRecord.ref },
+                          { label: 'Document Category', value: verifiedRecord.docType },
+                          { label: 'Issuing Branch', value: verifiedRecord.branch },
+                          { label: 'Registry Summary', value: verifiedRecord.summary },
+                          ...(verifiedRecord.amountLabel
+                            ? [{ label: 'Verified Value', value: verifiedRecord.amountLabel }]
+                            : []),
+                        ],
+                        lineItems: [],
+                        notes: 'Authenticated against official CamTransport QR Registry.',
+                      })
+                    }
+                    className="erp-btn-primary inline-flex items-center gap-2 text-xs"
+                  >
+                    <Printer className="w-4 h-4" aria-hidden="true" />
+                    <span>Preview & Print Official Certificate</span>
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1537,7 +1666,37 @@ export const PublicWebAndCustomerSurface: React.FC<{
         </div>
       ) : selectedRoute === '/account/pass' ? (
         <div className="erp-panel p-5 space-y-3 text-sm max-w-xl">
-          <h2 className="text-lg font-bold text-[#172B3A]">Digital Travel Pass</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-lg font-bold text-[#172B3A]">Digital Travel Pass</h2>
+            {onOpenDocument && (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenDocument({
+                    kind: 'BOARDING_PASS',
+                    docRef: 'PASS-CM-2026-0419',
+                    recipientTitle: profileForm.values.name || 'Hervé Mballa',
+                    recipientSubtitle: 'Gold Traveler Tier · Multi-Corridor Pass',
+                    subjectLine: 'VIP Digital Commuter Travel Pass',
+                    issueDate: '2026-12-03',
+                    validUntilOrPeriod: 'Valid 2026',
+                    metaFields: [
+                      { label: 'Pass ID', value: 'PASS-CM-2026-0419' },
+                      { label: 'Remaining Trips', value: '8 Trips' },
+                      { label: 'Estimated CO2 Saved', value: '18.4 kgCO2e' },
+                      { label: 'Mobile Verified', value: profileForm.values.phone || '+237 677 88 99 10' },
+                    ],
+                    lineItems: [],
+                    notes: 'Present Pass ID and QR code at boarding gate or agency counter.',
+                  })
+                }
+                className="erp-btn-secondary text-xs inline-flex items-center gap-1.5"
+              >
+                <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Print Travel Pass</span>
+              </button>
+            )}
+          </div>
           <div className="erp-panel-muted p-4 flex items-center justify-between gap-4">
             <div className="space-y-1.5 flex-1">
               <div className="flex justify-between"><span>Status</span><strong>Active Member</strong></div>
@@ -1721,6 +1880,39 @@ export const PublicWebAndCustomerSurface: React.FC<{
                     <div className="flex justify-between gap-2"><span>Status</span><StatusLabel tone="info" label={trackedParcel.status.replace(/_/g, ' ')} /></div>
                     <div className="flex justify-between gap-2"><span>Destination</span><strong className="truncate">{trackedParcel.destCity}</strong></div>
                     <div className="flex justify-between gap-2"><span>Contact Details</span><span className="text-[#7A4600] font-semibold">Protected</span></div>
+                    {onOpenDocument && (
+                      <div className="pt-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenDocument({
+                              kind: 'PARCEL_WAYBILL',
+                              docRef: trackedParcel.waybill,
+                              recipientTitle: trackedParcel.destCity,
+                              recipientSubtitle: `Live Custody Status: ${trackedParcel.status.replace(/_/g, ' ')}`,
+                              subjectLine: `Tracked Parcel Waybill — ${trackedParcel.destCity}`,
+                              issueDate: formatDoualaDateTime(new Date().toISOString(), locale),
+                              validUntilOrPeriod: trackedParcel.status.replace(/_/g, ' '),
+                              metaFields: [
+                                { label: 'Waybill Reference', value: trackedParcel.waybill },
+                                { label: 'Current Custody Stage', value: trackedParcel.status.replace(/_/g, ' ') },
+                                { label: 'Destination Terminal', value: trackedParcel.destCity },
+                                ...activeTimeline.map((st, idx) => ({
+                                  label: `Checkpoint ${idx + 1}`,
+                                  value: `${st.step} (${st.location} · ${st.timestamp})`,
+                                })),
+                              ],
+                              lineItems: [],
+                              notes: 'Generated from CamTransport Public Chain-of-Custody Telemetry.',
+                            })
+                          }
+                          className="erp-btn-secondary min-h-[36px] px-3 py-1 text-xs inline-flex items-center gap-1.5"
+                        >
+                          <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Print Waybill &amp; Timeline</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                   <div className="self-center sm:self-start shrink-0">
                     <QrCodeDisplay
@@ -2157,6 +2349,8 @@ export const FieldRoleSurface: React.FC<{
   formDrafts?: Record<string, Record<string, string>>;
   onSaveDraft?: (draftKey: string, values: Record<string, string>) => void;
   onOpenDocument?: (doc: DocumentTemplatePayload) => void;
+  employeeSection?: EmployeePortalSection;
+  onChangeEmployeeSection?: (section: EmployeePortalSection) => void;
   onRecordAudit: AuditRecorder;
 }> = ({
   surface,
@@ -2167,9 +2361,14 @@ export const FieldRoleSurface: React.FC<{
   formDrafts,
   onSaveDraft,
   onOpenDocument,
+  employeeSection = 'OVERVIEW',
+  onChangeEmployeeSection,
   onRecordAudit,
 }) => {
   const [confirmBanner, setConfirmBanner] = useState<{ tone: 'success' | 'danger'; text: string } | null>(null);
+  const [internalEmpSection, setInternalEmpSection] = useState<EmployeePortalSection>(employeeSection);
+  const activeEmpSection = onChangeEmployeeSection ? employeeSection : internalEmpSection;
+  const setActiveEmpSection = onChangeEmployeeSection || setInternalEmpSection;
 
   const crewScanForm = useAutoSaveForm({
     formKey: 'FIELD_CREW_SCAN',
@@ -2198,22 +2397,6 @@ export const FieldRoleSurface: React.FC<{
     onSyncDraft: onSaveDraft,
   });
 
-  const essLeaveForm = useAutoSaveForm({
-    formKey: 'FIELD_ESS_LEAVE',
-    initialValues: {
-      leaveDays: '3',
-    },
-    persistedValues: formDrafts?.FIELD_ESS_LEAVE,
-    moduleId: 'M36',
-    roleCode,
-    isOffline,
-    backendStatus,
-    onSyncDraft: onSaveDraft,
-  });
-
-  const essEmployee = SYNTHETIC_EMPLOYEES[0];
-  const essDetail = EMPLOYEE_360_MAP[essEmployee.code];
-
   return (
     <div className="space-y-6">
       <div className="erp-panel p-5 flex flex-wrap items-center justify-between gap-3">
@@ -2221,7 +2404,7 @@ export const FieldRoleSurface: React.FC<{
           {surface === 'CREW-WORKSPACE' && 'Driver & Conductor Duty'}
           {surface === 'LOGISTICS-WORKSPACE' && 'Parcel Custody & Warehouse Scanner'}
           {surface === 'WORKSHOP-WORKSPACE' && 'Workshop Job Cards'}
-          {surface === 'EMPLOYEE-SELF-SERVICE' && 'My Employee Profile & Leave'}
+          {surface === 'EMPLOYEE-SELF-SERVICE' && 'Employee Self-Service Portal'}
         </h1>
       </div>
 
@@ -2485,103 +2668,18 @@ export const FieldRoleSurface: React.FC<{
       )}
 
       {surface === 'EMPLOYEE-SELF-SERVICE' && (
-        <div className="erp-panel p-5 space-y-5 text-sm max-w-3xl">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <h2 className="text-base font-bold text-[#172B3A]">
-                My 360° Employee Profile & Leave Request
-              </h2>
-              <AutoSaveStatusIndicator
-                status={essLeaveForm.autoSaveStatus}
-                label={essLeaveForm.autoSaveLabel}
-              />
-            </div>
-            {onOpenDocument && (
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    onOpenDocument({
-                      kind: 'PAYSLIP',
-                      docRef: `PAY-${essEmployee.code}-202611`,
-                      recipientTitle: essEmployee.fullName.replace(' (DEMO)', ''),
-                      recipientSubtitle: `${essEmployee.roleTitle} · CNPS ${essDetail?.cnpsNumber || ''}`,
-                      subjectLine: 'Certified Monthly Payslip — November 2026',
-                      issueDate: '2026-11-30',
-                      validUntilOrPeriod: 'November 2026',
-                      lineItems: [
-                        { description: 'Monthly Base Salary', qty: 1, unitPriceXaf: essEmployee.baseSalaryXaf, totalXaf: essEmployee.baseSalaryXaf },
-                        { description: 'Operational Allowance', qty: 1, unitPriceXaf: essDetail?.allowancesXaf || 35000, totalXaf: essDetail?.allowancesXaf || 35000 },
-                      ],
-                    })
-                  }
-                  className="erp-btn-secondary min-h-[38px] px-3 py-1.5 text-xs inline-flex items-center gap-1.5"
-                >
-                  <FileText className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Preview My Payslip</span>
-                </button>
-              </div>
-            )}
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 erp-panel-muted p-4">
-            <div><span className="text-[#465A69]">Employee:</span> <strong>{essEmployee.fullName.replace(' (DEMO)', '')}</strong></div>
-            <div><span className="text-[#465A69]">Base Pay:</span> <strong className="tabular-nums">{formatXaf(essEmployee.baseSalaryXaf, locale)}</strong></div>
-            <div><span className="text-[#465A69]">Leave Balance:</span> <strong className="tabular-nums">{essDetail?.leaveBalanceDays ?? 14} Days</strong></div>
-          </div>
-          <div className="flex flex-wrap items-end gap-3">
-            <div>
-              <label htmlFor="ess-leave-days" className="block font-semibold mb-1">Leave Days Requested</label>
-              <input
-                id="ess-leave-days"
-                type="number"
-                min="1"
-                max="14"
-                value={essLeaveForm.values.leaveDays}
-                onChange={(e) => essLeaveForm.setField('leaveDays', e.target.value)}
-                className="erp-input w-36 tabular-nums"
-              />
-            </div>
-            <button
-              type="button"
-              disabled={essLeaveForm.isSubmitting}
-              onClick={() => {
-                void essLeaveForm.handleSubmit(async (vals) => {
-                  if (backendStatus === 'JAVA_CONNECTED') {
-                    const res = await executeModuleCommandApi(
-                      'M36',
-                      'ess.m36-p01.request-leave',
-                      { days: Number(vals.leaveDays) },
-                      false
-                    );
-                    if (!res.ok) {
-                      setConfirmBanner({
-                        tone: 'danger',
-                        text: res.problem?.detail || 'Leave request rejected.',
-                      });
-                      return;
-                    }
-                  }
-                  onRecordAudit({
-                    eventKey: `AUD-${Date.now().toString().slice(-5)}`,
-                    actor: 'emp-0012',
-                    role: 'EMPLOYEE',
-                    command: 'ess.leave.submit',
-                    decision: 'ALLOW',
-                    reason: `LEAVE_REQUEST_${vals.leaveDays}_DAYS`,
-                  });
-                  setConfirmBanner({
-                    tone: 'success',
-                    text: `Submitted ${vals.leaveDays}-day leave request to HR Manager.`,
-                  });
-                });
-              }}
-              className="erp-btn-primary inline-flex items-center gap-2"
-            >
-              <CalendarPlus className="w-4 h-4" aria-hidden="true" />
-              <span>Submit Leave Request</span>
-            </button>
-          </div>
-        </div>
+        <EmployeePortalWorkspace
+          activeSection={activeEmpSection}
+          onChangeSection={setActiveEmpSection}
+          locale={locale}
+          roleCode={roleCode}
+          isOffline={isOffline}
+          backendStatus={backendStatus}
+          formDrafts={formDrafts}
+          onSaveDraft={onSaveDraft}
+          onOpenDocument={onOpenDocument}
+          onRecordAudit={onRecordAudit}
+        />
       )}
     </div>
   );

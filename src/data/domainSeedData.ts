@@ -150,8 +150,8 @@ export const SYNTHETIC_TRIPS: TripRecord[] = [
     destCity: 'Douala Akwa',
     departureIso: '2026-12-03T08:00:00+01:00',
     vehiclePlate: 'CE-482-KT',
-    driverName: 'Samuel Eto\'o Ndong (DEMO)',
-    conductorName: 'Brice Mvondo (DEMO)',
+    driverName: 'Samuel Eto\'o Ndong',
+    conductorName: 'Brice Mvondo',
     fareXaf: 7500,
     totalSeats: 70,
     occupiedSeats: ['01A', '01B', '02A', '03C', '04D', '04E', '06A', '06B', '08C', '09A', '10B', '11E', '14C', '14D'],
@@ -170,8 +170,8 @@ export const SYNTHETIC_TRIPS: TripRecord[] = [
     destCity: 'Bafoussam Central',
     departureIso: '2026-12-03T10:30:00+01:00',
     vehiclePlate: 'LT-914-AB',
-    driverName: 'Alain Kamga (DEMO)',
-    conductorName: 'Joel Tchoupo (DEMO)',
+    driverName: 'Alain Kamga',
+    conductorName: 'Joel Tchoupo',
     fareXaf: 5500,
     totalSeats: 70,
     occupiedSeats: ['01A', '02B', '03A', '04C', '07D', '09E', '14A'],
@@ -190,8 +190,8 @@ export const SYNTHETIC_TRIPS: TripRecord[] = [
     destCity: 'Kribi Coastal',
     departureIso: '2026-12-03T13:00:00+01:00',
     vehiclePlate: 'CE-719-MX',
-    driverName: 'Olivier Ndi (DEMO)',
-    conductorName: 'Patrice Abega (DEMO)',
+    driverName: 'Olivier Ndi',
+    conductorName: 'Patrice Abega',
     fareXaf: 6000,
     totalSeats: 70,
     occupiedSeats: ['02A', '02B', '05C', '08E', '11A', '14E'],
@@ -273,10 +273,10 @@ export const SYNTHETIC_PARCELS: ParcelRecord[] = [
 ];
 
 export const SYNTHETIC_EMPLOYEES: EmployeeRecord[] = [
-  { code: 'EMP-0012', fullName: 'Samuel Eto\'o Ndong (DEMO)', roleTitle: 'Senior Coach Driver', branchId: 'YAO-MVA', licenseExpiry: '2027-08-15', baseSalaryXaf: 385000, cnpsRatePct: 4.2, status: 'ACTIVE' },
-  { code: 'EMP-0024', fullName: 'Amina Bello (DEMO)', roleTitle: 'Senior Counter Cashier', branchId: 'YAO-MVA', licenseExpiry: 'N/A', baseSalaryXaf: 245000, cnpsRatePct: 4.2, status: 'ACTIVE' },
-  { code: 'EMP-0039', fullName: 'Alain Kamga (DEMO)', roleTitle: 'Interurban Driver', branchId: 'DLA-AKW', licenseExpiry: '2026-12-20', baseSalaryXaf: 340000, cnpsRatePct: 4.2, status: 'CERT_EXPIRING' },
-  { code: 'EMP-0045', fullName: 'Jean-Paul Talla (DEMO)', roleTitle: 'Lead Diesel Mechanic', branchId: 'DLA-AKW', licenseExpiry: 'N/A', baseSalaryXaf: 310000, cnpsRatePct: 4.2, status: 'ACTIVE' },
+  { code: 'EMP-0012', fullName: 'Samuel Eto\'o Ndong', roleTitle: 'Senior Coach Driver', branchId: 'YAO-MVA', licenseExpiry: '2027-08-15', baseSalaryXaf: 385000, cnpsRatePct: 4.2, status: 'ACTIVE' },
+  { code: 'EMP-0024', fullName: 'Amina Bello', roleTitle: 'Senior Counter Cashier', branchId: 'YAO-MVA', licenseExpiry: 'N/A', baseSalaryXaf: 245000, cnpsRatePct: 4.2, status: 'ACTIVE' },
+  { code: 'EMP-0039', fullName: 'Alain Kamga', roleTitle: 'Interurban Driver', branchId: 'DLA-AKW', licenseExpiry: '2026-12-20', baseSalaryXaf: 340000, cnpsRatePct: 4.2, status: 'CERT_EXPIRING' },
+  { code: 'EMP-0045', fullName: 'Jean-Paul Talla', roleTitle: 'Lead Diesel Mechanic', branchId: 'DLA-AKW', licenseExpiry: 'N/A', baseSalaryXaf: 310000, cnpsRatePct: 4.2, status: 'ACTIVE' },
 ];
 
 export const SYNTHETIC_SYSCOHADA_ACCOUNTS: SyscohadaAccount[] = [
@@ -371,6 +371,9 @@ export interface Employee360Detail {
   achievements: string[];
   allowancesXaf: number;
   irppWithheldXaf: number;
+  nationalId?: string;
+  bankAccount?: string;
+  emergencyContact?: string;
 }
 
 export const EMPLOYEE_360_MAP: Record<string, Employee360Detail> = {
@@ -395,6 +398,9 @@ export const EMPLOYEE_360_MAP: Record<string, Employee360Detail> = {
     achievements: ['500,000+ Accident-Free Kilometers Award (2025)', 'Best Fuel Economy Score Q3 2026 (29.8 L/100km)', 'Zero Late Departures in 2026'],
     allowancesXaf: 65000,
     irppWithheldXaf: 38400,
+    nationalId: 'CM-110492817',
+    bankAccount: 'Afriland First Bank · 10005-00214-084912201-48',
+    emergencyContact: 'Mme Clarisse Ndong (+237 677 10 24 89)',
   },
   'EMP-0024': {
     code: 'EMP-0024',
@@ -817,6 +823,61 @@ export function lookupVerificationRecord(refRaw: string, docTypeHint?: string): 
       amountLabel: '9 500 000 XAF',
     };
   }
+  if (ref.startsWith('MAN-')) {
+    return {
+      ref,
+      docType: 'TRIP_MANIFEST',
+      title: 'Official Departure Crew & Passenger Manifest',
+      issuedAt: '2026-12-03 07:45 (Africa/Douala)',
+      branch: 'Yaoundé Mvan Dispatch Gate',
+      status: 'CLEARED & SEALED',
+      summary: '70-Seater VIP Coach Dispatch Manifest · Pre-Departure Safety & Crew Verified',
+    };
+  }
+  if (ref.startsWith('SAF-')) {
+    return {
+      ref,
+      docType: 'SAFETY_CERTIFICATE',
+      title: 'Fleet Safety & Roadworthiness Release Certificate',
+      issuedAt: '2026-12-03 06:30 (Africa/Douala)',
+      branch: 'Workshop & Independent Safety Desk',
+      status: 'ROADWORTHY CLEARED',
+      summary: '48-Point Mechanical, Braking & Tyre Inspection Signed by Independent Safety Officer',
+    };
+  }
+  if (ref.startsWith('PASS-')) {
+    return {
+      ref,
+      docType: 'BOARDING_PASS',
+      title: 'Digital Traveler Pass & Corridor Privilege Card',
+      issuedAt: '2026-12-01 (Africa/Douala)',
+      branch: 'Customer Loyalty Registry',
+      status: 'ACTIVE PASS',
+      summary: 'Gold Tier Interurban Travel Pass · Valid Across All CamTransport Corridors',
+    };
+  }
+  if (ref.startsWith('WB-')) {
+    return {
+      ref,
+      docType: 'PARCEL_WAYBILL',
+      title: 'Official Parcel Custody Waybill',
+      issuedAt: '2026-12-03 (Africa/Douala)',
+      branch: 'Terminal Parcel Custody Counter',
+      status: 'REGISTERED IN CUSTODY',
+      summary: 'Tracked Interurban Parcel Waybill · Sealed Barcoded Dispatch Custody Active',
+    };
+  }
+  if (ref.startsWith('REC-') || ref.startsWith('FORM-') || docTypeHint === 'FILLED_FORM') {
+    return {
+      ref,
+      docType: 'FILLED_FORM',
+      title: 'Certified Operational Form Submission',
+      issuedAt: '2026-12-03 (Africa/Douala)',
+      branch: 'ERP Operations Registry',
+      status: 'RECORDED & QR AUTHENTICATED',
+      summary: 'Cryptographically signed operational data-entry submission archived in ERP ledger.',
+    };
+  }
   return {
     ref: ref || 'VERIFIED-DOC',
     docType: docTypeHint || 'OFFICIAL_DOCUMENT',
@@ -827,4 +888,197 @@ export function lookupVerificationRecord(refRaw: string, docTypeHint?: string): 
     summary: 'Digital hash & QR verification confirmed against CamTransport registry.',
   };
 }
+
+export interface EmployeeTaskItem {
+  id: string;
+  title: string;
+  category: 'DISPATCH' | 'SAFETY' | 'HR_COMPLIANCE' | 'TEAM_ACTION';
+  dueLabel: string;
+  assignedBy: string;
+  relatedRef?: string;
+  priority: 'HIGH' | 'NORMAL';
+  status: 'TODO' | 'IN_PROGRESS' | 'COMPLETED';
+}
+
+export const SYNTHETIC_EMPLOYEE_TASKS: EmployeeTaskItem[] = [
+  {
+    id: 'ETK-101',
+    title: 'Sign pre-departure braking & tyre checklist for Coach CE-482-KT',
+    category: 'SAFETY',
+    dueLabel: 'Today · 07:30',
+    assignedBy: 'Independent Safety Officer (YAO)',
+    relatedRef: 'CM-104-VIP',
+    priority: 'HIGH',
+    status: 'IN_PROGRESS',
+  },
+  {
+    id: 'ETK-102',
+    title: 'Confirm passenger & sealed parcel load count at Platform 2',
+    category: 'DISPATCH',
+    dueLabel: 'Today · 07:50',
+    assignedBy: 'Branch Dispatcher (YAO-MVA)',
+    relatedRef: 'WB-YAO-88412',
+    priority: 'HIGH',
+    status: 'TODO',
+  },
+  {
+    id: 'ETK-103',
+    title: 'Acknowledge updated December Yaoundé–Douala holiday timetable',
+    category: 'TEAM_ACTION',
+    dueLabel: '05 Dec 2026',
+    assignedBy: 'Fleet Operations Directorate',
+    priority: 'NORMAL',
+    status: 'TODO',
+  },
+  {
+    id: 'ETK-104',
+    title: 'Submit Q4 defensive driving refresher attendance card',
+    category: 'HR_COMPLIANCE',
+    dueLabel: '01 Dec 2026',
+    assignedBy: 'HR Manager (HQ)',
+    priority: 'NORMAL',
+    status: 'COMPLETED',
+  },
+];
+
+export interface CompanyAnnouncementItem {
+  id: string;
+  title: string;
+  department: string;
+  author: string;
+  publishedAt: string;
+  priority: 'URGENT' | 'POLICY' | 'NOTICE';
+  body: string;
+  acknowledged: boolean;
+}
+
+export const SYNTHETIC_ANNOUNCEMENTS: CompanyAnnouncementItem[] = [
+  {
+    id: 'ANN-2026-18',
+    title: 'Mandatory Two-Person Brake Release Check Before All VIP Departures',
+    department: 'Safety & Quality Directorate',
+    author: 'Chief Safety Officer · Douala & Yaoundé',
+    publishedAt: '03 Dec 2026 · 06:15',
+    priority: 'URGENT',
+    body: 'Effective immediately, all drivers and workshop leads must obtain an independent Safety Officer sign-off before releasing any 70-seater VIP coach onto interurban highways.',
+    acknowledged: false,
+  },
+  {
+    id: 'ANN-2026-17',
+    title: 'December 2026 Payroll & End-of-Year Bonus Disbursement Schedule',
+    department: 'HR & Payroll Administration',
+    author: 'Payroll Officer · HQ Yaoundé',
+    publishedAt: '01 Dec 2026 · 10:00',
+    priority: 'NOTICE',
+    body: 'December base salaries, route allowances, and zero-incident safety bonuses will be credited on 24 Dec 2026. Verify your bank IBAN in your Employee Profile.',
+    acknowledged: true,
+  },
+  {
+    id: 'ANN-2026-16',
+    title: 'New Yaoundé Mvan Automated Parcel Manifest Scanner Workflow',
+    department: 'Terminal Logistics Control',
+    author: 'Cargo & Parcel Director',
+    publishedAt: '28 Nov 2026 · 14:30',
+    priority: 'POLICY',
+    body: 'Every sealed cargo bay bag now carries a single QR master manifest linked to WB-prefixed parcels. Conductors must scan each master tag during loading.',
+    acknowledged: true,
+  },
+];
+
+export interface TeamCollabMessage {
+  id: string;
+  channel: 'DISPATCH_CREW' | 'SAFETY_WORKSHOP' | 'HR_PAYROLL';
+  senderName: string;
+  senderRole: string;
+  timestamp: string;
+  refTag?: string;
+  message: string;
+}
+
+export const SYNTHETIC_COLLAB_MESSAGES: TeamCollabMessage[] = [
+  {
+    id: 'MSG-901',
+    channel: 'DISPATCH_CREW',
+    senderName: 'Marc Atemengue',
+    senderRole: 'Terminal Dispatcher · YAO-MVA',
+    timestamp: 'Today · 07:12',
+    refTag: 'CM-104-VIP',
+    message: 'Coach CE-482-KT staged at Platform 2. 62 of 70 seats checked in and 4 sealed parcel sacks awaiting load verification.',
+  },
+  {
+    id: 'MSG-902',
+    channel: 'DISPATCH_CREW',
+    senderName: 'Grace Mbom',
+    senderRole: 'VIP Cabin Conductor',
+    timestamp: 'Today · 07:24',
+    refTag: 'CM-104-VIP',
+    message: 'Gate scanner online. Overhead luggage tags distributed for Rows 01–14; standby crew notified for 08:00 pushback.',
+  },
+  {
+    id: 'MSG-903',
+    channel: 'SAFETY_WORKSHOP',
+    senderName: 'Jean-Paul Talla',
+    senderRole: 'Lead Diesel Mechanic',
+    timestamp: 'Yesterday · 17:45',
+    refTag: 'SAF-CE-482-KT',
+    message: 'Completed 48-point brake pressure & Michelin tyre tread inspection on CE-482-KT. Digital safety release certificate published.',
+  },
+  {
+    id: 'MSG-904',
+    channel: 'HR_PAYROLL',
+    senderName: 'Clarisse Evina',
+    senderRole: 'Payroll & CNPS Officer',
+    timestamp: '30 Nov · 16:10',
+    refTag: 'PAY-EMP-0012-202611',
+    message: 'November 2026 certified payslip and CNPS social contribution statement are now available in your Salary & Payslips tab.',
+  },
+];
+
+export interface EmployeePayslipRecord {
+  ref: string;
+  periodLabel: string;
+  issueDate: string;
+  baseSalaryXaf: number;
+  allowancesXaf: number;
+  cnpsXaf: number;
+  irppXaf: number;
+  netPayXaf: number;
+  status: 'PAID' | 'CERTIFIED';
+}
+
+export const SYNTHETIC_EMPLOYEE_PAYSLIPS: EmployeePayslipRecord[] = [
+  {
+    ref: 'PAY-EMP-0012-202611',
+    periodLabel: 'November 2026',
+    issueDate: '2026-11-30',
+    baseSalaryXaf: 285000,
+    allowancesXaf: 65000,
+    cnpsXaf: 14700,
+    irppXaf: 38400,
+    netPayXaf: 296900,
+    status: 'PAID',
+  },
+  {
+    ref: 'PAY-EMP-0012-202610',
+    periodLabel: 'October 2026',
+    issueDate: '2026-10-31',
+    baseSalaryXaf: 285000,
+    allowancesXaf: 60000,
+    cnpsXaf: 14700,
+    irppXaf: 37800,
+    netPayXaf: 292500,
+    status: 'PAID',
+  },
+  {
+    ref: 'PAY-EMP-0012-202609',
+    periodLabel: 'September 2026',
+    issueDate: '2026-09-30',
+    baseSalaryXaf: 285000,
+    allowancesXaf: 75000,
+    cnpsXaf: 14700,
+    irppXaf: 39600,
+    netPayXaf: 305700,
+    status: 'PAID',
+  },
+];
 

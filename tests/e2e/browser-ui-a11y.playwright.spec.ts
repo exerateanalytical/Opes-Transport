@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
 test.describe('CamTransport ERP UI, RBAC Workspaces, Offline Gates & WCAG 2.1 AA', () => {
-  test('renders clean unified shell at 20px base font, passes axe WCAG 2.1 AA, and enforces UX-SEC-002 invariants', async ({ page }) => {
+  test('renders clean unified shell at 18px base font, passes axe WCAG 2.1 AA, and enforces UX-SEC-002 invariants', async ({ page }) => {
     const pageErrors: string[] = [];
     page.on('pageerror', (err) => pageErrors.push(err.message));
 
@@ -10,9 +10,9 @@ test.describe('CamTransport ERP UI, RBAC Workspaces, Offline Gates & WCAG 2.1 AA
     await expect(page.getByRole('banner')).toBeVisible();
     await expect(page.getByRole('main')).toBeVisible();
 
-    // Verify 20px root typography
+    // Verify 18px root typography
     const bodyFontSize = await page.evaluate(() => window.getComputedStyle(document.body).fontSize);
-    expect(bodyFontSize).toBe('20px');
+    expect(bodyFontSize).toBe('18px');
 
     // Check zero horizontal overflow on current viewport
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);

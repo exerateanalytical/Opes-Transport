@@ -51,10 +51,9 @@ import {
   KeyRound,
   LogOut,
   Stamp,
-  Globe,
-  ShoppingBag,
   UserCheck,
   Compass,
+  ChevronRight,
   Building2,
   MapPin,
   CalendarClock,
@@ -95,7 +94,11 @@ import {
   Languages,
   Home,
   QrCode,
+  ClipboardCheck,
+  CalendarPlus,
+  MessageSquare,
 } from 'lucide-react';
+import { EmployeePortalSection } from '../surfaces/EmployeePortalWorkspace';
 
 type ShellRouteMode =
   | { kind: 'ROLE_HOME' }
@@ -180,6 +183,7 @@ export const UniversalAppShell: React.FC = () => {
   );
   const [customerRoute, setCustomerRoute] = useState<string>('/account');
   const [publicRoute, setPublicRoute] = useState<string>(initialVerifyParams ? '/tickets/verify' : '/');
+  const [employeeSection, setEmployeeSection] = useState<EmployeePortalSection>('OVERVIEW');
   const [backendStatus, setBackendStatus] = useState<BackendConnectionStatus>('CHECKING');
   const [oidcNotice, setOidcNotice] = useState<{ tone: 'info' | 'warning' | 'success'; text: string } | null>(null);
   const [oidcAuthenticated, setOidcAuthenticated] = useState<boolean>(() => Boolean(getAccessToken()));
@@ -275,7 +279,9 @@ export const UniversalAppShell: React.FC = () => {
   const currentActorId = `USER-${roleCode}-01`;
   const showErpSidebar = route.kind === 'ROLE_HOME' || route.kind === 'MODULE';
   const showClientSidebar = route.kind === 'SURFACE' && route.surface === 'CUSTOMER-PWA';
-  const showAnySidebar = showErpSidebar || showClientSidebar;
+  const showEmployeeSidebar =
+    route.kind === 'SURFACE' && route.surface === 'EMPLOYEE-SELF-SERVICE';
+  const showAnySidebar = showErpSidebar || showClientSidebar || showEmployeeSidebar;
 
   const scopedTasks = tasks.filter(
     (tk) =>
@@ -574,54 +580,107 @@ export const UniversalAppShell: React.FC = () => {
     </div>
   );
 
-  const surfaceLinks: {
-    id: string;
+  const employeeNavGroups: {
     label: string;
-    Icon: React.ComponentType<{ className?: string }>;
-    active: boolean;
-    onClick: () => void;
+    items: { id: EmployeePortalSection; label: string; Icon: React.ComponentType<{ className?: string }> }[];
   }[] = [
     {
-      id: 'STAFF',
-      label: t(locale, 'navStaffErp'),
-      Icon: LayoutDashboard,
-      active: route.kind === 'ROLE_HOME' || route.kind === 'MODULE',
-      onClick: () => setRoute({ kind: 'ROLE_HOME' }),
+      label: 'My Workspace',
+      items: [
+        { id: 'OVERVIEW', label: 'My 360° Profile', Icon: UserCheck },
+        { id: 'SHIFTS', label: 'Shifts & Roster', Icon: CalendarClock },
+        { id: 'ASSIGNMENTS', label: 'Trip Assignments', Icon: Bus },
+        { id: 'TASKS', label: 'My Tasks & Checklists', Icon: ClipboardCheck },
+      ],
     },
     {
-      id: 'POS',
-      label: t(locale, 'navAgencyPos'),
-      Icon: ShoppingBag,
-      active: route.kind === 'SURFACE' && route.surface === 'AGENCY-POS',
-      onClick: () => setRoute({ kind: 'SURFACE', surface: 'AGENCY-POS' }),
+      label: 'Pay & Career',
+      items: [
+        { id: 'SALARY', label: 'Salary & Payslips', Icon: Banknote },
+        { id: 'ACHIEVEMENTS', label: 'Achievements & Certs', Icon: Award },
+        { id: 'LEAVE', label: 'Leave & Time Off', Icon: CalendarPlus },
+      ],
     },
     {
-      id: 'PUBLIC',
-      label: t(locale, 'navPublicWeb'),
-      Icon: Globe,
-      active: route.kind === 'SURFACE' && route.surface === 'PUBLIC-WEB',
-      onClick: () => {
-        setVerifyLookup(null);
-        setRoute({ kind: 'SURFACE', surface: 'PUBLIC-WEB' });
-      },
-    },
-    {
-      id: 'CUSTOMER',
-      label: t(locale, 'navCustomerPwa'),
-      Icon: UserCheck,
-      active: route.kind === 'SURFACE' && route.surface === 'CUSTOMER-PWA',
-      onClick: () => setRoute({ kind: 'SURFACE', surface: 'CUSTOMER-PWA' }),
-    },
-    {
-      id: 'FIELD',
-      label: t(locale, 'navTaskShells'),
-      Icon: Compass,
-      active:
-        route.kind === 'SURFACE' &&
-        ['CREW-WORKSPACE', 'LOGISTICS-WORKSPACE', 'WORKSHOP-WORKSPACE', 'EMPLOYEE-SELF-SERVICE'].includes(route.surface),
-      onClick: () => setRoute({ kind: 'SURFACE', surface: fieldSurface }),
+      label: 'Team & Updates',
+      items: [
+        { id: 'ANNOUNCEMENTS', label: 'Announcements', Icon: Megaphone },
+        { id: 'COLLABORATE', label: 'Team Collaboration', Icon: MessageSquare },
+      ],
     },
   ];
+
+  const employeeNavContent = (
+    <div className="flex flex-col h-full erp-sidebar-blue text-white border-r border-[#123653]">
+      {!sidebarCollapsed && (
+        <div className="p-4 border-b border-[#245E9B] space-y-1">
+          <div className="text-xs font-bold uppercase tracking-wide text-[#D6DFE7]">
+            Employee Self-Service
+          </div>
+          <div className="text-sm font-bold text-white truncate">Samuel Eto&apos;o Ndong</div>
+          <div className="text-xs text-[#D6DFE7]">EMP-0012 · Senior Coach Driver</div>
+        </div>
+      )}
+
+      <nav aria-label="Employee profile navigation" className="flex-1 overflow-y-auto p-3 space-y-5">
+        {employeeNavGroups.map((grp) => (
+          <div key={grp.label} className="space-y-1">
+            {!sidebarCollapsed && (
+              <div className="px-2.5 text-xs font-bold text-[#D6DFE7] uppercase tracking-wide">
+                {grp.label}
+              </div>
+            )}
+            <div className="space-y-0.5">
+              {grp.items.map(({ id, label, Icon }) => {
+                const active = employeeSection === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => {
+                      setEmployeeSection(id);
+                      setMobileMenuOpen(false);
+                    }}
+                    title={label}
+                    className={`w-full min-h-[44px] flex items-center gap-2.5 px-3 text-sm text-left text-white ${
+                      active ? 'erp-sidebar-item-active' : 'erp-sidebar-item'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0 text-white" aria-hidden="true" />
+                    {!sidebarCollapsed && <span className="truncate">{label}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </nav>
+    </div>
+  );
+
+  const activeBranchName =
+    SYNTHETIC_BRANCHES.find((b) => b.id === branchId)?.city || branchId;
+  const activeModuleObj =
+    route.kind === 'MODULE'
+      ? SPEC_DATA.modules.find((m) => m.id === route.moduleId)
+      : undefined;
+  const activeClientNavLabel =
+    clientNavGroups
+      .flatMap((g) => g.items)
+      .find((item) => item.route === customerRoute)?.label || 'Account home';
+  const activeEmployeeNavLabel =
+    employeeNavGroups
+      .flatMap((g) => g.items)
+      .find((item) => item.id === employeeSection)?.label || 'My 360° Profile';
+
+  const isPublicWeb = route.kind === 'SURFACE' && route.surface === 'PUBLIC-WEB';
+  const isCustomerPwa = route.kind === 'SURFACE' && route.surface === 'CUSTOMER-PWA';
+  const isStaffErp = route.kind === 'ROLE_HOME' || route.kind === 'MODULE';
+  const isHqScope =
+    currentWs.scopeContract.includes('HQ') ||
+    roleCode === 'AUDITOR' ||
+    roleCode === 'COMPLIANCE_OFFICER' ||
+    roleCode === 'PRIVACY_OFFICER';
 
   const fieldTabs: {
     id: 'CREW-WORKSPACE' | 'LOGISTICS-WORKSPACE' | 'WORKSHOP-WORKSPACE' | 'EMPLOYEE-SELF-SERVICE';
@@ -637,23 +696,51 @@ export const UniversalAppShell: React.FC = () => {
   const publicNavItems: {
     route: string;
     label: string;
+    shortLabel: string;
     Icon: React.ComponentType<{ className?: string }>;
     scrollTarget?: string;
   }[] = [
-    { route: '/', label: 'Departures & Booking', Icon: Bus },
-    { route: '/', label: 'Track Parcel Waybill', Icon: Package, scrollTarget: 'public-parcel-tracker' },
-    { route: '/tickets/verify', label: 'Verify Ticket & QR', Icon: QrCode },
-    { route: '/branches', label: 'Terminals & Branches', Icon: MapPin },
-    { route: '/checkout', label: 'Mobile Money Checkout', Icon: CreditCard },
-    { route: '/support', label: 'Customer Support', Icon: Headphones },
+    { route: '/', label: 'Departures & Booking', shortLabel: 'Departures', Icon: Bus },
+    {
+      route: '/',
+      label: 'Track Parcel Waybill',
+      shortLabel: 'Track Parcel',
+      Icon: Package,
+      scrollTarget: 'public-parcel-tracker',
+    },
+    { route: '/tickets/verify', label: 'Verify Ticket & QR', shortLabel: 'Verify QR', Icon: QrCode },
+    { route: '/branches', label: 'Terminals & Branches', shortLabel: 'Terminals', Icon: MapPin },
+    { route: '/checkout', label: 'Mobile Money Checkout', shortLabel: 'Checkout', Icon: CreditCard },
+    { route: '/support', label: 'Customer Support', shortLabel: 'Support', Icon: Headphones },
   ];
+
+  const handleBrandClick = () => {
+    setMobileMenuOpen(false);
+    if (isPublicWeb) {
+      setVerifyLookup(null);
+      setPublicRoute('/');
+      return;
+    }
+    if (isCustomerPwa) {
+      setCustomerRoute('/account');
+      return;
+    }
+    if (showEmployeeSidebar) {
+      setEmployeeSection('OVERVIEW');
+      return;
+    }
+    if (route.kind === 'SURFACE') {
+      return;
+    }
+    setRoute({ kind: 'ROLE_HOME' });
+  };
 
   const mobileSurfaceDrawerContent = (
     <div className="flex flex-col h-full erp-sidebar-blue text-white">
       <div className="p-4 border-b border-[#245E9B] flex items-center justify-between gap-2">
         <div className="min-w-0">
           <div className="text-xs font-bold uppercase tracking-wide text-[#D6DFE7]">
-            {route.kind === 'SURFACE' && route.surface === 'PUBLIC-WEB'
+            {isPublicWeb
               ? 'Public Travel Portal'
               : route.kind === 'SURFACE' && route.surface === 'AGENCY-POS'
                 ? 'Counter Point of Sale'
@@ -674,7 +761,7 @@ export const UniversalAppShell: React.FC = () => {
       </div>
 
       <nav aria-label="Mobile drawer navigation" className="flex-1 overflow-y-auto p-3 space-y-5">
-        {route.kind === 'SURFACE' && route.surface === 'PUBLIC-WEB' && (
+        {isPublicWeb && (
           <div className="space-y-1">
             <div className="px-2.5 text-xs font-bold text-[#D6DFE7] uppercase tracking-wide">
               Portal Sections
@@ -750,49 +837,24 @@ export const UniversalAppShell: React.FC = () => {
             </div>
           )}
 
-        <div className="space-y-1">
-          <div className="px-2.5 text-xs font-bold text-[#D6DFE7] uppercase tracking-wide">
-            Switch Workspace
-          </div>
-          <div className="space-y-0.5">
-            {surfaceLinks.map((lnk) => {
-              const Icon = lnk.Icon;
-              return (
-                <button
-                  key={lnk.id}
-                  type="button"
-                  onClick={() => {
-                    lnk.onClick();
-                    setMobileMenuOpen(false);
-                  }}
-                  className={`w-full min-h-[44px] flex items-center gap-2.5 px-3 text-sm text-left text-white ${
-                    lnk.active ? 'erp-sidebar-item-active' : 'erp-sidebar-item'
-                  }`}
-                >
-                  <Icon className="w-4 h-4 shrink-0 text-white" aria-hidden="true" />
-                  <span className="truncate">{lnk.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
         <div className="space-y-1 pt-2 border-t border-[#245E9B]">
           <div className="px-2.5 text-xs font-bold text-[#D6DFE7] uppercase tracking-wide">
-            Tools &amp; Session
+            Preferences
           </div>
           <div className="space-y-0.5">
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                setLetterheadModalOpen(true);
-              }}
-              className="w-full min-h-[44px] flex items-center gap-2.5 px-3 text-sm text-left text-white erp-sidebar-item"
-            >
-              <Stamp className="w-4 h-4 shrink-0 text-white" aria-hidden="true" />
-              <span className="truncate">Agency Letterhead &amp; Stamp</span>
-            </button>
+            {!isPublicWeb && !isCustomerPwa && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setLetterheadModalOpen(true);
+                }}
+                className="w-full min-h-[44px] flex items-center gap-2.5 px-3 text-sm text-left text-white erp-sidebar-item"
+              >
+                <Stamp className="w-4 h-4 shrink-0 text-white" aria-hidden="true" />
+                <span className="truncate">Agency Letterhead &amp; Stamp</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -819,8 +881,8 @@ export const UniversalAppShell: React.FC = () => {
 
         <OfflineGateBanner isOffline={isOffline} locale={locale} lastSyncIso={lastSyncIso} />
 
-        <header className="min-h-[60px] lg:min-h-[76px] bg-white border-b border-[#D6DFE7] px-3 sm:px-6 py-2 flex items-center justify-between gap-2 sm:gap-3 sticky top-0 z-30 no-print">
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+        <header className="min-h-[60px] lg:min-h-[68px] bg-white border-b border-[#D6DFE7] px-3 sm:px-6 py-2 flex items-center justify-between gap-4 sm:gap-6 sticky top-0 z-30 no-print">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 shrink-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
@@ -836,7 +898,7 @@ export const UniversalAppShell: React.FC = () => {
                 type="button"
                 onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
                 aria-label="Collapse sidebar"
-                className="hidden lg:flex min-h-[44px] min-w-[44px] items-center justify-center border border-[#D6DFE7] rounded-[6px] hover:bg-[#EDF2F6] shrink-0"
+                className="hidden lg:flex min-h-[42px] min-w-[42px] items-center justify-center border border-[#D6DFE7] rounded-[6px] hover:bg-[#EDF2F6] shrink-0"
               >
                 {sidebarCollapsed ? <PanelLeftOpen className="w-5 h-5" /> : <PanelLeftClose className="w-5 h-5" />}
               </button>
@@ -844,39 +906,128 @@ export const UniversalAppShell: React.FC = () => {
 
             <button
               type="button"
-              onClick={() => setRoute({ kind: 'ROLE_HOME' })}
-              className="text-base sm:text-xl font-bold text-[#172B3A] whitespace-nowrap truncate max-w-[140px] sm:max-w-none text-left inline-flex items-center gap-1.5 sm:gap-2"
+              onClick={handleBrandClick}
+              className="text-base sm:text-lg font-bold text-[#172B3A] whitespace-nowrap truncate max-w-[160px] sm:max-w-none text-left inline-flex items-center gap-2 shrink-0"
             >
-              <Bus className="w-5 h-5 sm:w-6 sm:h-6 text-[#17446B] shrink-0" aria-hidden="true" />
+              <Bus className="w-5 h-5 text-[#17446B] shrink-0" aria-hidden="true" />
               <span className="truncate">{t(locale, 'appName')}</span>
             </button>
           </div>
 
-          <nav aria-label="Surface navigation" className="hidden lg:flex items-center gap-4 text-sm font-semibold text-[#465A69]">
-            {surfaceLinks.map((lnk) => {
-              const Icon = lnk.Icon;
-              return (
-                <button
-                  key={lnk.id}
-                  type="button"
-                  onClick={lnk.onClick}
-                  className={`whitespace-nowrap shrink-0 py-2 border-b-2 inline-flex items-center gap-1.5 ${
-                    lnk.active ? 'border-[#17446B] text-[#172B3A]' : 'border-transparent hover:text-[#172B3A]'
-                  }`}
-                >
-                  <Icon className="w-4 h-4" aria-hidden="true" />
-                  <span>{lnk.label}</span>
-                </button>
-              );
-            })}
-          </nav>
+          {isPublicWeb ? (
+            <nav
+              aria-label="Public portal navigation"
+              className="hidden lg:flex items-center gap-6 text-sm font-semibold text-[#465A69]"
+            >
+              {publicNavItems.slice(0, 4).map(({ route: itemRoute, shortLabel, Icon, scrollTarget }) => {
+                const active = !scrollTarget && publicRoute === itemRoute;
+                return (
+                  <button
+                    key={shortLabel}
+                    type="button"
+                    onClick={() => {
+                      setPublicRoute(itemRoute);
+                      if (scrollTarget) {
+                        setTimeout(() => {
+                          document.getElementById(scrollTarget)?.scrollIntoView({ behavior: 'smooth' });
+                        }, 60);
+                      }
+                    }}
+                    className={`whitespace-nowrap shrink-0 py-1.5 border-b-2 inline-flex items-center gap-1.5 transition-colors ${
+                      active
+                        ? 'border-[#17446B] text-[#172B3A]'
+                        : 'border-transparent hover:text-[#172B3A]'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>{shortLabel}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          ) : (
+            <div
+              aria-label="Workspace breadcrumb"
+              className="hidden lg:flex items-center gap-2 text-sm text-[#465A69] min-w-0 truncate"
+            >
+              {isStaffErp && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setRoute({ kind: 'ROLE_HOME' })}
+                    className={`inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                      route.kind === 'ROLE_HOME'
+                        ? 'font-bold text-[#172B3A]'
+                        : 'hover:text-[#172B3A] font-medium'
+                    }`}
+                  >
+                    <LayoutDashboard className="w-4 h-4 text-[#17446B]" aria-hidden="true" />
+                    <span>{currentWs.title}</span>
+                  </button>
+                  {route.kind === 'MODULE' && activeModuleObj && (
+                    <>
+                      <ChevronRight className="w-4 h-4 text-[#94A3B8] shrink-0" aria-hidden="true" />
+                      <span className="font-bold text-[#172B3A] truncate">
+                        {activeModuleObj.name}
+                      </span>
+                    </>
+                  )}
+                  {route.kind === 'ROLE_HOME' && (
+                    <>
+                      <ChevronRight className="w-4 h-4 text-[#94A3B8] shrink-0" aria-hidden="true" />
+                      <span className="text-[#465A69] truncate">
+                        {isHqScope ? 'All Branches (HQ)' : activeBranchName}
+                      </span>
+                    </>
+                  )}
+                </>
+              )}
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {isCustomerPwa && (
+                <>
+                  <span className="inline-flex items-center gap-1.5 font-medium text-[#465A69] whitespace-nowrap">
+                    <UserCheck className="w-4 h-4 text-[#17446B]" aria-hidden="true" />
+                    <span>Client Travel Account</span>
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-[#94A3B8] shrink-0" aria-hidden="true" />
+                  <span className="font-bold text-[#172B3A] truncate">{activeClientNavLabel}</span>
+                </>
+              )}
+
+              {showEmployeeSidebar && (
+                <>
+                  <span className="inline-flex items-center gap-1.5 font-medium text-[#465A69] whitespace-nowrap">
+                    <UserCheck className="w-4 h-4 text-[#17446B]" aria-hidden="true" />
+                    <span>Employee Self-Service</span>
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-[#94A3B8] shrink-0" aria-hidden="true" />
+                  <span className="font-bold text-[#172B3A] truncate">{activeEmployeeNavLabel}</span>
+                </>
+              )}
+
+              {route.kind === 'SURFACE' && route.surface === 'AGENCY-POS' && (
+                <span className="inline-flex items-center gap-1.5 font-bold text-[#172B3A] truncate">
+                  <Ticket className="w-4 h-4 text-[#17446B]" aria-hidden="true" />
+                  <span>Counter Point of Sale · {activeBranchName}</span>
+                </span>
+              )}
+
+              {route.kind === 'SURFACE' &&
+                ['CREW-WORKSPACE', 'LOGISTICS-WORKSPACE', 'WORKSHOP-WORKSPACE'].includes(route.surface) && (
+                  <span className="inline-flex items-center gap-1.5 font-bold text-[#172B3A] truncate">
+                    <Compass className="w-4 h-4 text-[#17446B]" aria-hidden="true" />
+                    <span>{currentWs.title}</span>
+                  </span>
+                )}
+            </div>
+          )}
+
+          <div className="flex items-center gap-2 shrink-0">
             <select
               aria-label={t(locale, 'actingRole')}
               value={roleCode}
               onChange={(e) => handleRoleSwitch(e.target.value)}
-              className="erp-input text-xs sm:text-sm font-semibold max-w-[118px] sm:max-w-[195px] px-2 sm:px-3"
+              className="erp-input text-xs sm:text-sm font-semibold max-w-[120px] sm:max-w-[195px] px-2 sm:px-3"
             >
               {SPEC_DATA.roleWorkspaces.map((rw) => (
                 <option key={rw.role} value={rw.role}>
@@ -885,29 +1036,33 @@ export const UniversalAppShell: React.FC = () => {
               ))}
             </select>
 
-            <select
-              aria-label={t(locale, 'branchScope')}
-              value={branchId}
-              onChange={(e) => setBranchId(e.target.value)}
-              className="hidden xl:block erp-input text-sm font-semibold max-w-[160px]"
-            >
-              {SYNTHETIC_BRANCHES.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.city}
-                </option>
-              ))}
-            </select>
+            {!isPublicWeb && !isCustomerPwa && (
+              <select
+                aria-label={t(locale, 'branchScope')}
+                value={branchId}
+                onChange={(e) => setBranchId(e.target.value)}
+                className="hidden xl:block erp-input text-sm font-semibold max-w-[155px]"
+              >
+                {SYNTHETIC_BRANCHES.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.city}
+                  </option>
+                ))}
+              </select>
+            )}
 
-            <button
-              type="button"
-              onClick={() => setLetterheadModalOpen(true)}
-              aria-label="Configure agency letterhead and stamp"
-              title="Agency Letterhead & Stamp"
-              className="hidden md:inline-flex erp-btn-secondary px-3 text-sm items-center gap-1.5"
-            >
-              <Stamp className="w-4 h-4 text-[#17446B]" aria-hidden="true" />
-              <span className="hidden 2xl:inline">Letterhead</span>
-            </button>
+            {isStaffErp && (
+              <button
+                type="button"
+                onClick={() => setLetterheadModalOpen(true)}
+                aria-label="Configure agency letterhead and stamp"
+                title="Agency Letterhead & Stamp"
+                className="hidden md:inline-flex erp-btn-secondary px-3 text-sm items-center gap-1.5"
+              >
+                <Stamp className="w-4 h-4 text-[#17446B]" aria-hidden="true" />
+                <span className="hidden 2xl:inline">Letterhead</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -919,89 +1074,105 @@ export const UniversalAppShell: React.FC = () => {
               <span>{locale === 'fr-CM' ? 'FR' : 'EN'}</span>
             </button>
 
-            <button
-              type="button"
-              onClick={async () => {
-                if (oidcAuthenticated) {
-                  clearInMemorySession();
-                  setOidcAuthenticated(false);
-                  setOidcNotice({ tone: 'info', text: 'Signed out.' });
-                  return;
-                }
-                const res = await startPkceLogin();
-                if (!res.redirected && res.error) {
-                  setOidcNotice({ tone: 'warning', text: res.error });
-                }
-              }}
-              aria-label={oidcAuthenticated ? 'Sign out' : 'Sign in'}
-              title={getOidcConfig().configured ? 'Sign in' : 'SSO sign-in'}
-              className="hidden sm:inline-flex min-h-[48px] px-3 border border-[#D6DFE7] rounded-[6px] bg-white hover:bg-[#EDF2F6] text-sm font-semibold items-center gap-2 text-[#172B3A]"
-            >
-              {oidcAuthenticated ? <LogOut className="w-4 h-4 text-[#176448]" /> : <KeyRound className="w-4 h-4" />}
-              <span className="hidden 2xl:inline">{oidcAuthenticated ? 'Sign Out' : 'Sign In'}</span>
-            </button>
-
-            <div className="relative" ref={notifRef}>
+            {isPublicWeb ? (
               <button
                 type="button"
-                onClick={() => setNotificationsOpen(!notificationsOpen)}
-                aria-label="Notifications inbox"
-                aria-expanded={notificationsOpen}
-                className="min-h-[48px] px-3 flex items-center justify-center gap-1.5 border border-[#D6DFE7] rounded-[6px] bg-white hover:bg-[#EDF2F6]"
+                onClick={() => handleRoleSwitch('CUSTOMER')}
+                className="hidden sm:inline-flex erp-btn-primary px-3.5 text-xs sm:text-sm items-center gap-1.5 whitespace-nowrap shrink-0"
               >
-                <Bell className="w-4 h-4" />
-                {scopedTasks.length > 0 && (
-                  <span className="tabular-nums text-sm font-bold text-[#17446B]">
-                    {scopedTasks.length}
-                  </span>
-                )}
+                <UserCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Client Account</span>
               </button>
-              {notificationsOpen && (
-                <div
-                  role="region"
-                  aria-label={t(locale, 'notificationsTitle')}
-                  className="absolute right-0 mt-2 w-80 bg-white border border-[#D6DFE7] rounded-[8px] p-4 z-50 space-y-3"
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (oidcAuthenticated) {
+                      clearInMemorySession();
+                      setOidcAuthenticated(false);
+                      setOidcNotice({ tone: 'info', text: 'Signed out.' });
+                      return;
+                    }
+                    const res = await startPkceLogin();
+                    if (!res.redirected && res.error) {
+                      setOidcNotice({ tone: 'warning', text: res.error });
+                    }
+                  }}
+                  aria-label={oidcAuthenticated ? 'Sign out' : 'Sign in'}
+                  title={getOidcConfig().configured ? 'Sign in' : 'SSO sign-in'}
+                  className="hidden sm:inline-flex min-h-[44px] px-3 border border-[#D6DFE7] rounded-[6px] bg-white hover:bg-[#EDF2F6] text-sm font-semibold items-center gap-2 text-[#172B3A]"
                 >
-                  <div className="flex items-center justify-between border-b border-[#EDF2F6] pb-2">
-                    <div className="text-sm font-bold text-[#172B3A]">
-                      {t(locale, 'notificationsTitle')}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setNotificationsOpen(false)}
-                      aria-label="Close notifications"
-                      className="text-[#465A69] hover:text-[#172B3A]"
+                  {oidcAuthenticated ? <LogOut className="w-4 h-4 text-[#176448]" /> : <KeyRound className="w-4 h-4" />}
+                  <span className="hidden 2xl:inline">{oidcAuthenticated ? 'Sign Out' : 'Sign In'}</span>
+                </button>
+
+                <div className="relative" ref={notifRef}>
+                  <button
+                    type="button"
+                    onClick={() => setNotificationsOpen(!notificationsOpen)}
+                    aria-label="Notifications inbox"
+                    aria-expanded={notificationsOpen}
+                    className="min-h-[44px] px-3 flex items-center justify-center gap-1.5 border border-[#D6DFE7] rounded-[6px] bg-white hover:bg-[#EDF2F6]"
+                  >
+                    <Bell className="w-4 h-4" />
+                    {scopedTasks.length > 0 && (
+                      <span className="tabular-nums text-sm font-bold text-[#17446B]">
+                        {scopedTasks.length}
+                      </span>
+                    )}
+                  </button>
+                  {notificationsOpen && (
+                    <div
+                      role="region"
+                      aria-label={t(locale, 'notificationsTitle')}
+                      className="absolute right-0 mt-2 w-80 bg-white border border-[#D6DFE7] rounded-[8px] p-4 z-50 space-y-3"
                     >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-                  {scopedTasks.length === 0 ? (
-                    <p className="text-sm text-[#465A69]">{t(locale, 'noNotifications')}</p>
-                  ) : (
-                    <ul className="space-y-2 max-h-64 overflow-y-auto">
-                      {scopedTasks.map((tk) => (
-                        <li key={tk.id}>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setNotificationsOpen(false);
-                              setRoute({ kind: 'MODULE', moduleId: tk.ownerModule });
-                            }}
-                            className="w-full text-left p-3 bg-[#F6F8FA] hover:bg-[#EAF2FA] border border-[#D6DFE7] rounded-[6px] text-sm space-y-1"
-                          >
-                            <div className="font-semibold text-[#172B3A]">{tk.title}</div>
-                            <div className="text-[#465A69] text-xs flex justify-between tabular-nums">
-                              <span>{tk.subjectRef}</span>
-                              {tk.amountXaf && <span>{formatXaf(tk.amountXaf, locale)}</span>}
-                            </div>
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
+                      <div className="flex items-center justify-between border-b border-[#EDF2F6] pb-2">
+                        <div className="text-sm font-bold text-[#172B3A]">
+                          {t(locale, 'notificationsTitle')}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setNotificationsOpen(false)}
+                          aria-label="Close notifications"
+                          className="text-[#465A69] hover:text-[#172B3A]"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                      {scopedTasks.length === 0 ? (
+                        <p className="text-sm text-[#465A69]">{t(locale, 'noNotifications')}</p>
+                      ) : (
+                        <ul className="space-y-2 max-h-64 overflow-y-auto">
+                          {scopedTasks.map((tk) => (
+                            <li key={tk.id}>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setNotificationsOpen(false);
+                                  setRoute({ kind: 'MODULE', moduleId: tk.ownerModule });
+                                }}
+                                className="w-full text-left p-3 bg-[#F6F8FA] hover:bg-[#EAF2FA] border border-[#D6DFE7] rounded-[6px] text-sm flex items-start gap-2.5"
+                              >
+                                <Bell className="w-4 h-4 shrink-0 text-[#17446B] mt-0.5" aria-hidden="true" />
+                                <div className="flex-1 min-w-0 space-y-1">
+                                  <div className="font-semibold text-[#172B3A]">{tk.title}</div>
+                                  <div className="text-[#465A69] text-xs flex justify-between tabular-nums">
+                                    <span>{tk.subjectRef}</span>
+                                    {tk.amountXaf && <span>{formatXaf(tk.amountXaf, locale)}</span>}
+                                  </div>
+                                </div>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
                   )}
                 </div>
-              )}
-            </div>
+              </>
+            )}
           </div>
         </header>
 
@@ -1009,11 +1180,15 @@ export const UniversalAppShell: React.FC = () => {
           {showAnySidebar && (
             <aside
               className={`hidden lg:block shrink-0 transition-all ${
-                sidebarCollapsed ? 'w-16' : 'w-[292px]'
+                sidebarCollapsed ? 'w-16' : 'w-[280px]'
               } no-print`}
             >
-              <div className="sticky top-[76px] h-[calc(100vh-76px)]">
-                {showClientSidebar ? clientNavContent : navContent}
+              <div className="sticky top-[68px] h-[calc(100vh-68px)]">
+                {showClientSidebar
+                  ? clientNavContent
+                  : showEmployeeSidebar
+                    ? employeeNavContent
+                    : navContent}
               </div>
             </aside>
           )}
@@ -1030,7 +1205,11 @@ export const UniversalAppShell: React.FC = () => {
                   <>
                     <div className="px-4 py-3 border-b border-[#245E9B] flex items-center justify-between gap-2">
                       <span className="text-sm font-bold text-white truncate">
-                        {showClientSidebar ? 'Client Travel Menu' : 'Navigation Menu'}
+                        {showClientSidebar
+                          ? 'Client Travel Menu'
+                          : showEmployeeSidebar
+                            ? 'Employee Profile Menu'
+                            : 'Navigation Menu'}
                       </span>
                       <button
                         type="button"
@@ -1042,7 +1221,11 @@ export const UniversalAppShell: React.FC = () => {
                       </button>
                     </div>
                     <div className="flex-1 min-h-0 overflow-y-auto">
-                      {showClientSidebar ? clientNavContent : navContent}
+                      {showClientSidebar
+                        ? clientNavContent
+                        : showEmployeeSidebar
+                          ? employeeNavContent
+                          : navContent}
                     </div>
                   </>
                 ) : (
@@ -1059,25 +1242,6 @@ export const UniversalAppShell: React.FC = () => {
 
           <main id="main-content" className="flex-1 min-w-0 p-3 sm:p-5 lg:p-6">
             <div className="max-w-[1440px] mx-auto space-y-4 sm:space-y-6">
-              <div className="lg:hidden flex items-center gap-2 overflow-x-auto pb-1 no-print">
-                {surfaceLinks.map((lnk) => {
-                  const Icon = lnk.Icon;
-                  return (
-                    <button
-                      key={lnk.id}
-                      type="button"
-                      onClick={lnk.onClick}
-                      className={`${
-                        lnk.active ? 'erp-btn-primary' : 'erp-btn-secondary'
-                      } text-xs sm:text-sm min-h-[44px] px-3 py-2 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0`}
-                    >
-                      <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                      <span>{lnk.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
               {oidcNotice && (
                 <FeedbackBanner
                   tone={oidcNotice.tone}
@@ -1136,6 +1300,7 @@ export const UniversalAppShell: React.FC = () => {
                   letterhead={letterheadConfig}
                   formDrafts={formDrafts}
                   onSaveDraft={handleSaveDraft}
+                  onOpenDocument={setActiveDocument}
                   onVerifyQr={handleOpenVerifyQr}
                   onRecordAudit={recordAudit}
                 />
@@ -1151,6 +1316,7 @@ export const UniversalAppShell: React.FC = () => {
                     letterhead={letterheadConfig}
                     formDrafts={formDrafts}
                     onSaveDraft={handleSaveDraft}
+                    onOpenDocument={setActiveDocument}
                     initialVerifyRef={verifyLookup?.ref}
                     initialVerifyType={verifyLookup?.type}
                     activeAccountRoute={route.surface === 'CUSTOMER-PWA' ? customerRoute : undefined}
@@ -1167,27 +1333,29 @@ export const UniversalAppShell: React.FC = () => {
                   route.surface
                 ) && (
                   <div className="space-y-5">
-                    <div className="flex flex-wrap gap-2 no-print">
-                      {fieldTabs.map((tb) => {
-                        const Icon = tb.Icon;
-                        return (
-                          <button
-                            key={tb.id}
-                            type="button"
-                            onClick={() => {
-                              setFieldSurface(tb.id);
-                              setRoute({ kind: 'SURFACE', surface: tb.id });
-                            }}
-                            className={`${
-                              route.surface === tb.id ? 'erp-btn-primary' : 'erp-btn-secondary'
-                            } inline-flex items-center gap-2`}
-                          >
-                            <Icon className="w-4 h-4" aria-hidden="true" />
-                            <span>{tb.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
+                    {!(route.surface === 'EMPLOYEE-SELF-SERVICE' && roleCode === 'EMPLOYEE') && (
+                      <div className="flex flex-wrap gap-2 no-print">
+                        {fieldTabs.map((tb) => {
+                          const Icon = tb.Icon;
+                          return (
+                            <button
+                              key={tb.id}
+                              type="button"
+                              onClick={() => {
+                                setFieldSurface(tb.id);
+                                setRoute({ kind: 'SURFACE', surface: tb.id });
+                              }}
+                              className={`${
+                                route.surface === tb.id ? 'erp-btn-primary' : 'erp-btn-secondary'
+                              } inline-flex items-center gap-2`}
+                            >
+                              <Icon className="w-4 h-4" aria-hidden="true" />
+                              <span>{tb.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                     <FieldRoleSurface
                       surface={
                         route.surface as
@@ -1203,6 +1371,8 @@ export const UniversalAppShell: React.FC = () => {
                       formDrafts={formDrafts}
                       onSaveDraft={handleSaveDraft}
                       onOpenDocument={setActiveDocument}
+                      employeeSection={employeeSection}
+                      onChangeEmployeeSection={setEmployeeSection}
                       onRecordAudit={recordAudit}
                     />
                   </div>

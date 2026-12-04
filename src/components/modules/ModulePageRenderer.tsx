@@ -13,6 +13,7 @@ import {
   SYNTHETIC_SUPPLIERS,
   SYNTHETIC_CORPORATE_CLIENTS,
   EmployeeRecord,
+  Employee360Detail,
   VehicleRecord,
   AuditChainEntry,
 } from '../../data/domainSeedData';
@@ -51,7 +52,7 @@ import { QrCodeDisplay } from '../ui/QrCodeDisplay';
 import {
   DocumentTemplatePayload,
   DocumentTemplateKind,
-  triggerCleanDocumentPrint,
+  triggerInlineReceiptPrint,
 } from '../documents/DocumentTemplateModal';
 import { Entity360Modal, Entity360Target } from './Entity360Modal';
 import {
@@ -296,6 +297,70 @@ const TEMPLATE_CATALOG: {
       notes: 'Issued under independent Safety Officer verification.',
     },
   },
+  {
+    kind: 'BOARDING_PASS',
+    title: 'Passenger Boarding Pass & E-Ticket',
+    workflowHint: 'M06 – M11 / POS · Ticketing & Boarding',
+    sample: {
+      kind: 'BOARDING_PASS',
+      docRef: 'TRP-1042-CM',
+      recipientTitle: 'Hervé Mballa',
+      recipientSubtitle: 'Corridor: Yaoundé Mvan → Douala Akwa · Seat 05B',
+      subjectLine: 'Confirmed VIP Motorcoach Boarding Pass (Coach CE-482-KT)',
+      issueDate: '2026-12-03',
+      validUntilOrPeriod: 'Departure 08:00 · Platform 2',
+      lineItems: [
+        { description: 'VIP Express Interurban Ticket (Yaoundé → Douala, Seat 05B)', qty: 1, unitPriceXaf: 7500, totalXaf: 7500 },
+      ],
+      metaFields: [
+        { label: 'Coach / Plate', value: 'CE-482-KT (70 Seats)' },
+        { label: 'Luggage Allowance', value: '20 kg Checked + Hand Carry' },
+      ],
+      notes: 'Present national ID and QR boarding pass 20 minutes prior to departure.',
+    },
+  },
+  {
+    kind: 'TRIP_MANIFEST',
+    title: 'Departure Crew & Passenger Manifest',
+    workflowHint: 'M04 / M22 / M23 · Dispatch & Boarding',
+    sample: {
+      kind: 'TRIP_MANIFEST',
+      docRef: 'MAN-CM-104-VIP',
+      recipientTitle: 'Yaoundé Mvan → Douala Akwa (CM-104-VIP)',
+      recipientSubtitle: "Coach CE-482-KT · Driver: Samuel Eto'o Ndong",
+      subjectLine: 'Official Interurban Dispatch Manifest (70-Seater Coach)',
+      issueDate: '2026-12-03',
+      validUntilOrPeriod: 'SAFETY CLEARED',
+      metaFields: [
+        { label: 'Conductor', value: 'Brice Mvondo' },
+        { label: 'Manifest Count', value: '14 / 70 Seats Confirmed' },
+      ],
+      lineItems: [
+        { description: 'Confirmed Manifest Segment (VIP Seat Tier)', qty: 14, unitPriceXaf: 7500, totalXaf: 105000 },
+      ],
+      notes: 'Retain stamped manifest onboard for highway checkpoint and branch inspection.',
+    },
+  },
+  {
+    kind: 'FILLED_FORM',
+    title: 'Certified Filled Form Submission',
+    workflowHint: 'All Modules · Auto-Saved Record Snapshot',
+    sample: {
+      kind: 'FILLED_FORM',
+      docRef: 'FORM-YAO-2026-081',
+      recipientTitle: 'Branch Operations Compliance Desk',
+      recipientSubtitle: 'Module Record · Yaoundé Mvan Terminal',
+      subjectLine: 'QR-Authenticated Operational Data Entry Record',
+      issueDate: '2026-12-03',
+      validUntilOrPeriod: 'ARCHIVED RECORD',
+      metaFields: [
+        { label: 'Submitted By', value: 'HQ Executive · YAO-MVA' },
+        { label: 'Audit Status', value: 'SHA-256 Digest Verified' },
+      ],
+      lineItems: [],
+      notes: 'Generated automatically from auto-saved module entry form.',
+    },
+  },
 ];
 
 function friendlyPlaceholder(uiTypeHint: string): string {
@@ -364,8 +429,10 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
 
   // Dynamic session records created via popup forms
   const [employeesList, setEmployeesList] = useState<EmployeeRecord[]>(SYNTHETIC_EMPLOYEES);
+  const [customEmployee360Map, setCustomEmployee360Map] = useState<Record<string, Employee360Detail>>({});
   const [vehiclesList, setVehiclesList] = useState<VehicleRecord[]>(SYNTHETIC_VEHICLES);
   const [submittedRecordRefs, setSubmittedRecordRefs] = useState<Record<string, string>>({});
+  const [pendingActionCommand, setPendingActionCommand] = useState<{ label: string; permission: string } | null>(null);
 
   // Interactive operational states
   const [selectedSeat, setSelectedSeat] = useState('05B');
@@ -402,13 +469,23 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
     formKey: 'FORM_ADD_EMPLOYEE',
     initialValues: {
       fullName: '',
-      roleTitle: 'Interurban Driver',
-      branchId,
+      email: '',
       phone: '+237 6',
-      licenseExpiry: '2027-12-31',
-      baseSalaryXaf: '320000',
+      nationalId: '',
+      roleTitle: 'Interurban Driver',
+      department: 'Interurban Fleet Operations',
+      branchId,
       contractType: 'CDI',
-      qualifications: 'Category D License',
+      hireDate: '2026-12-03',
+      shiftSchedule: 'Mon – Sat · 06:00 – 14:00',
+      qualifications: 'Category D Heavy Coach License',
+      licenseExpiry: '2028-12-31',
+      baseSalaryXaf: '320000',
+      allowancesXaf: '45000',
+      cnpsRatePct: '4.2',
+      cnpsNumber: 'CM-405-009218-2',
+      achievements: 'Safety Induction Cleared',
+      workHistoryNote: 'Prior interurban commercial fleet operator (3+ years)',
     },
     persistedValues: formDrafts.FORM_ADD_EMPLOYEE,
     moduleId: mod.id,
@@ -770,6 +847,49 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
     });
   };
 
+  const resolvePopupForAction = (action: { label: string; permission: string; method: string }): PopupFormKind => {
+    const hay = `${action.label} ${action.permission}`.toLowerCase();
+    const isFormVerb = /create|add|new|register|edit|issue|record|schedule|quote|proforma|charter|project|claim|voucher|promo|allocat|adjust|post|submit|request|open|declare|renew|match|transfer|onboarding|hire/i.test(
+      action.label
+    );
+    if (!isFormVerb && action.method === 'GET') return null;
+
+    if (mod.id === 'M29' || mod.id === 'M23' || /employee|driver|crew|staff|qualification|hire/.test(hay)) {
+      if (isFormVerb) return 'ADD_EMPLOYEE';
+    }
+    if (mod.id === 'M05' || mod.id === 'M25' || /vehicle|coach|fleet/.test(hay)) {
+      if (isFormVerb) return 'ADD_VEHICLE';
+    }
+    if (mod.id === 'M27' || mod.id === 'M28' || /purchase|supplier|reorder/.test(hay)) {
+      if (isFormVerb) return 'CREATE_PO';
+    }
+    if (mod.id === 'M24' || /fuel|voucher/.test(hay)) {
+      if (isFormVerb) return 'FUEL_VOUCHER';
+    }
+    if (mod.id === 'M09' || mod.id === 'M42' || /promo|campaign|tariff/.test(hay)) {
+      if (isFormVerb) return 'PROMO_CAMPAIGN';
+    }
+    if (mod.id === 'M15' || /quote|proforma/.test(hay)) {
+      if (isFormVerb) return 'QUOTATION_PROFORMA';
+    }
+    if (mod.id === 'M14' || /corporate|allocat/.test(hay)) {
+      if (isFormVerb) return 'CORP_ALLOCATION';
+    }
+    if (mod.id === 'M35' || /expense|reimburse/.test(hay)) {
+      if (isFormVerb) return 'EXPENSE_CLAIM';
+    }
+    if (mod.id === 'M36' || mod.id === 'M37' || /project|charter|budget/.test(hay)) {
+      if (isFormVerb) return 'PROJECT_CHARTER';
+    }
+    if (['M38', 'M39', 'M40', 'M41'].includes(mod.id) && /case|incident|inspect|resolve|support/.test(hay)) {
+      if (isFormVerb) return 'SAFETY_UPDATE';
+    }
+    if (isFormVerb && activePage && activePage.fields.length > 0) {
+      return 'PAGE_RECORD';
+    }
+    return null;
+  };
+
   const handleActionClick = (action: { label: string; permission: string; method: string }) => {
     const evalRes = evaluateActionPolicy({
       role: roleCode,
@@ -780,6 +900,14 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
       void executeCommand(action.permission, action.label);
       return;
     }
+
+    const popup = resolvePopupForAction(action);
+    if (popup) {
+      setPendingActionCommand({ label: action.label, permission: action.permission });
+      setActivePopup(popup);
+      return;
+    }
+
     if (
       action.method !== 'GET' &&
       (evalRes.riskTier === 'T2_SENSITIVE' || evalRes.riskTier === 'T3_INDEPENDENT_APPROVAL')
@@ -842,17 +970,39 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
     }, e);
   };
 
+  const openFilledFormDocument = (docRef: string) => {
+    if (!activePage) return;
+    const filledFields = activePage.fields.map((fld) => ({
+      label: fld.label,
+      value: pageForm.values[fld.fieldKey]?.trim() || '—',
+    }));
+    onOpenDocument({
+      kind: 'FILLED_FORM',
+      docRef,
+      recipientTitle: `${mod.name} — ${activePage.title}`,
+      recipientSubtitle: `Terminal: ${branchId} · Role: ${roleCode}`,
+      subjectLine: `Certified Form Submission: ${activePage.title} (${docRef})`,
+      issueDate: new Date().toISOString().slice(0, 10),
+      validUntilOrPeriod: 'QR Authenticated Record',
+      metaFields: filledFields,
+      lineItems: [],
+      notes: `Auto-saved & committed from ${mod.id} (${activePage.pageId}) with QR verification.`,
+    });
+  };
+
   const handlePersistPageRecord = async (): Promise<boolean> => {
     return pageForm.handleSubmit(async (vals) => {
       const newRef = `REC-${mod.id}-${Date.now().toString().slice(-5)}`;
       setSubmittedRecordRefs((prev) => ({ ...prev, [pageDraftKey]: newRef }));
 
       if (!primaryEntity || !activePage || backendStatus !== 'JAVA_CONNECTED') {
+        const cmdPerm = pendingActionCommand?.permission || `${mod.id.toLowerCase()}.record.submit`;
+        setPendingActionCommand(null);
         onRecordAudit({
           eventKey: `AUD-${Date.now().toString().slice(-5)}`,
           actor: `${roleCode.toLowerCase()}.user`,
           role: roleCode,
-          command: `${mod.id.toLowerCase()}.record.submit`,
+          command: cmdPerm,
           decision: 'ALLOW',
           reason: newRef,
         });
@@ -862,7 +1012,8 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
         });
         return;
       }
-      const perm = activePage.actions[0]?.permission || activePage.readPermission;
+      const perm = pendingActionCommand?.permission || activePage.actions[0]?.permission || activePage.readPermission;
+      setPendingActionCommand(null);
       const payload: Record<string, unknown> = {};
       for (const col of primaryEntity.columns) {
         if (vals[col] !== undefined && vals[col] !== '') {
@@ -1087,7 +1238,44 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
                         label={tr.safetyCleared ? 'Cleared' : 'Safety Hold'}
                       />
                     </td>
-                    <td className="p-3.5">
+                    <td className="p-3.5 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setEntity360Target({ kind: 'TRIP', trip: tr })}
+                        className="erp-btn-secondary py-2 min-h-[40px] px-3 text-xs inline-flex items-center gap-1.5"
+                      >
+                        <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>360° Trip</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenDocument({
+                            kind: 'TRIP_MANIFEST',
+                            docRef: `MAN-${tr.tripCode}-2026`,
+                            recipientTitle: `${tr.originCity} → ${tr.destCity} (${tr.tripCode})`,
+                            recipientSubtitle: `Coach ${tr.vehiclePlate} · Driver: ${tr.driverName.replace(' (DEMO)', '')}`,
+                            subjectLine: `Official Departure Crew & Passenger Manifest (${tr.totalSeats}-Seater Coach)`,
+                            issueDate: tr.departureIso.slice(0, 10),
+                            validUntilOrPeriod: tr.dispatchState.replace(/_/g, ' '),
+                            metaFields: [
+                              { label: 'Conductor', value: tr.conductorName.replace(' (DEMO)', '') },
+                              { label: 'Confirmed Seats', value: `${tr.occupiedSeats.length} / ${tr.totalSeats}` },
+                            ],
+                            lineItems: tr.occupiedSeats.map((sc, i) => ({
+                              description: `Passenger #${i + 1} · Seat ${sc}`,
+                              qty: 1,
+                              unitPriceXaf: tr.fareXaf,
+                              totalXaf: tr.fareXaf,
+                            })),
+                            notes: 'Official signed departure manifest.',
+                          })
+                        }
+                        className="erp-btn-secondary py-2 min-h-[40px] px-3 text-xs inline-flex items-center gap-1.5"
+                      >
+                        <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Manifest</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() =>
@@ -1097,11 +1285,11 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
                           )
                         }
                         className={`${
-                          tr.safetyCleared ? 'erp-btn-secondary' : 'erp-btn-danger'
-                        } py-2 min-h-[40px] text-xs inline-flex items-center gap-1.5`}
+                          tr.safetyCleared ? 'erp-btn-primary' : 'erp-btn-danger'
+                        } py-2 min-h-[40px] px-3 text-xs inline-flex items-center gap-1.5`}
                       >
                         {tr.safetyCleared ? <Play className="w-3.5 h-3.5" aria-hidden="true" /> : <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />}
-                        <span>{tr.safetyCleared ? 'Release Departure' : 'Blocked'}</span>
+                        <span>{tr.safetyCleared ? 'Release' : 'Blocked'}</span>
                       </button>
                     </td>
                   </tr>
@@ -1193,7 +1381,26 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
                 locale={locale}
                 letterhead={letterhead}
                 onVerifyQr={onVerifyQr}
-                onPrint={triggerCleanDocumentPrint}
+                onPrint={() => triggerInlineReceiptPrint()}
+                onOpenFullPass={() =>
+                  onOpenDocument({
+                    kind: 'BOARDING_PASS',
+                    docRef: ticketIssued.pnr,
+                    recipientTitle: pageForm.values.passenger_name || 'Walk-in Passenger',
+                    recipientSubtitle: `${trip.originCity} → ${trip.destCity} · Seat ${selectedSeat}`,
+                    subjectLine: `Official Passenger Boarding Pass — Trip ${trip.tripCode}`,
+                    issueDate: new Date().toISOString().slice(0, 10),
+                    validUntilOrPeriod: formatDoualaDateTime(trip.departureIso, locale),
+                    metaFields: [
+                      { label: 'Coach', value: `${trip.vehiclePlate} (70 Seats)` },
+                      { label: 'Issuing Terminal', value: branchId },
+                    ],
+                    lineItems: [
+                      { description: `Interurban Seat Ticket (${trip.originCity} → ${trip.destCity}, Seat ${selectedSeat})`, qty: 1, unitPriceXaf: trip.fareXaf, totalXaf: trip.fareXaf },
+                    ],
+                    notes: 'Scan QR code at departure boarding gate for instant verification.',
+                  })
+                }
               />
             ) : (
               <div className="erp-panel p-5 text-sm text-[#465A69] space-y-2">
@@ -2057,11 +2264,12 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
                   <th className="p-3.5 font-semibold text-right">{mod.id === 'M36' ? 'Allocated (XAF)' : 'Cleared Balance'}</th>
                   <th className="p-3.5 font-semibold text-right">{mod.id === 'M36' ? 'Actual Spend' : 'Pending Settlement'}</th>
                   <th className="p-3.5 font-semibold">Status</th>
+                  <th className="p-3.5 font-semibold">Document</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EDF2F6]">
                 {mod.id === 'M36'
-                  ? BUDGET_ALLOCATIONS.map((b) => (
+                  ? BUDGET_ALLOCATIONS.map((b, idx) => (
                       <tr key={b.department}>
                         <td className="p-3.5 font-medium">{b.department}</td>
                         <td className="p-3.5 text-right tabular-nums">{formatXaf(b.allocatedXaf, locale)}</td>
@@ -2069,15 +2277,80 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
                         <td className="p-3.5">
                           <StatusLabel tone={b.status === 'ON_TRACK' ? 'success' : 'warning'} label={b.status.replace(/_/g, ' ')} />
                         </td>
+                        <td className="p-3.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenDocument({
+                                kind: 'PROJECT_CHARTER',
+                                docRef: `PRJ-2026-0${idx + 14}`,
+                                recipientTitle: b.department,
+                                recipientSubtitle: 'Annual Capital & Operating Allocation · Directorate Approved',
+                                subjectLine: `Department Capital Budget & Project Charter — ${b.department}`,
+                                issueDate: '2026-12-03',
+                                validUntilOrPeriod: b.status.replace(/_/g, ' '),
+                                metaFields: [
+                                  { label: 'Allocated Budget', value: formatXaf(b.allocatedXaf, locale) },
+                                  { label: 'Actual Spend YTD', value: formatXaf(b.spentXaf, locale) },
+                                  { label: 'Tracking Status', value: b.status.replace(/_/g, ' ') },
+                                ],
+                                lineItems: [
+                                  {
+                                    description: `${b.department} Operational & Capital Program`,
+                                    qty: 1,
+                                    unitPriceXaf: b.allocatedXaf,
+                                    totalXaf: b.allocatedXaf,
+                                  },
+                                ],
+                              })
+                            }
+                            className="erp-btn-secondary min-h-[36px] px-3 py-1 text-xs inline-flex items-center gap-1.5"
+                          >
+                            <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Charter</span>
+                          </button>
+                        </td>
                       </tr>
                     ))
-                  : TREASURY_ACCOUNTS.map((tr) => (
+                  : TREASURY_ACCOUNTS.map((tr, idx) => (
                       <tr key={tr.bank}>
                         <td className="p-3.5 font-medium">{tr.bank}</td>
                         <td className="p-3.5 text-right tabular-nums font-bold">{formatXaf(tr.balanceXaf, locale)}</td>
                         <td className="p-3.5 text-right tabular-nums">{formatXaf(tr.pendingSweepXaf, locale)}</td>
                         <td className="p-3.5">
                           <StatusLabel tone={tr.status === 'RECONCILED' ? 'success' : 'warning'} label={tr.status.replace(/_/g, ' ')} />
+                        </td>
+                        <td className="p-3.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenDocument({
+                                kind: mod.id === 'M37' ? 'PROJECT_CHARTER' : 'FILLED_FORM',
+                                docRef: `TRS-2026-0${idx + 41}`,
+                                recipientTitle: tr.bank,
+                                recipientSubtitle: `Account Status: ${tr.status.replace(/_/g, ' ')}`,
+                                subjectLine: `Treasury & Expense Statement — ${tr.bank}`,
+                                issueDate: '2026-12-03',
+                                validUntilOrPeriod: tr.status.replace(/_/g, ' '),
+                                metaFields: [
+                                  { label: 'Cleared Balance', value: formatXaf(tr.balanceXaf, locale) },
+                                  { label: 'Pending Settlement', value: formatXaf(tr.pendingSweepXaf, locale) },
+                                ],
+                                lineItems: [
+                                  {
+                                    description: `Bank Reconciliation & Sweep Voucher (${tr.bank})`,
+                                    qty: 1,
+                                    unitPriceXaf: tr.balanceXaf,
+                                    totalXaf: tr.balanceXaf,
+                                  },
+                                ],
+                              })
+                            }
+                            className="erp-btn-secondary min-h-[36px] px-3 py-1 text-xs inline-flex items-center gap-1.5"
+                          >
+                            <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Statement</span>
+                          </button>
                         </td>
                       </tr>
                     ))}
@@ -2148,7 +2421,7 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
                     Every document includes the active agency logo, contact header, QR verification matrix, stamp, and signature.
                   </p>
                 </div>
-                <StatusLabel tone="success" label="8 Templates Ready" />
+                <StatusLabel tone="success" label={`${TEMPLATE_CATALOG.length} Templates Ready`} />
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
@@ -2389,7 +2662,7 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
 
               {submittedRecordRefs[pageDraftKey] && (
                 <div className="pt-3 border-t border-[#EDF2F6] flex flex-wrap items-center justify-between gap-4 bg-[#F6F8FA] p-4 rounded-[8px]">
-                  <div className="space-y-1 text-sm">
+                  <div className="space-y-2 text-sm">
                     <div className="font-bold text-[#172B3A] inline-flex items-center gap-2">
                       <QrCode className="w-4 h-4 text-[#17446B]" aria-hidden="true" />
                       <span>Last Submitted Record: {submittedRecordRefs[pageDraftKey]}</span>
@@ -2397,6 +2670,14 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
                     <div className="text-xs text-[#465A69]">
                       QR verification token generated for filled form fields.
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => openFilledFormDocument(submittedRecordRefs[pageDraftKey])}
+                      className="erp-btn-secondary min-h-[38px] px-3 py-1.5 text-xs inline-flex items-center gap-1.5"
+                    >
+                      <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Preview &amp; Print Filled Form</span>
+                    </button>
                   </div>
                   <QrCodeDisplay
                     docRef={submittedRecordRefs[pageDraftKey]}
@@ -2497,7 +2778,7 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
       {/* 2. Add Employee Auto-Saving Popup Modal */}
       <QuickPopupModal
         open={activePopup === 'ADD_EMPLOYEE'}
-        title="Add New Staff / Crew Member"
+        title="Add New Staff / Crew Member (Full 360° Record)"
         locale={locale}
         autoSaveStatus={empForm.autoSaveStatus}
         autoSaveLabel={empForm.autoSaveLabel}
@@ -2506,20 +2787,60 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
         onSubmit={() =>
           empForm.handleSubmit((vals) => {
             const code = `EMP-${String(employeesList.length + 51).padStart(4, '0')}`;
+            const baseSalary = Number(vals.baseSalaryXaf || 280000);
+            const allowances = Number(vals.allowancesXaf || 35000);
+            const cnpsRate = Number(vals.cnpsRatePct || 4.2);
             const created: EmployeeRecord = {
               code,
               fullName: vals.fullName.trim(),
               roleTitle: vals.roleTitle,
               branchId: vals.branchId,
-              licenseExpiry: vals.licenseExpiry,
-              baseSalaryXaf: Number(vals.baseSalaryXaf || 280000),
-              cnpsRatePct: 4.2,
+              licenseExpiry: vals.licenseExpiry || 'N/A',
+              baseSalaryXaf: baseSalary,
+              cnpsRatePct: cnpsRate,
               status: 'ACTIVE',
             };
+            const detail360: Employee360Detail = {
+              code,
+              department: vals.department || 'Operations',
+              contractType: vals.contractType || 'CDI',
+              hireDate: vals.hireDate || new Date().toISOString().slice(0, 10),
+              phone: vals.phone || '+237 677 00 00 00',
+              email: vals.email || `${code.toLowerCase()}@camtransport.cm`,
+              cnpsNumber: vals.cnpsNumber || 'CM-405-0001',
+              nationalId: vals.nationalId || undefined,
+              leaveBalanceDays: 18,
+              qualifications: (vals.qualifications || 'Standard Safety Induction')
+                .split(/[,;]+/)
+                .map((s) => s.trim())
+                .filter(Boolean),
+              shifts: [
+                {
+                  day: 'Active Roster',
+                  window: vals.shiftSchedule || '06:00 – 14:00',
+                  assignment: `${vals.roleTitle} · ${vals.branchId}`,
+                },
+              ],
+              workHistory: [
+                {
+                  period: `${(vals.hireDate || '2026').slice(0, 4)} – Present`,
+                  role: vals.roleTitle,
+                  branch: vals.branchId,
+                  note: vals.workHistoryNote || 'Onboarded via HR 360° Staff Enrollment',
+                },
+              ],
+              achievements: (vals.achievements || 'Onboarding Safety Cleared')
+                .split(/[,;]+/)
+                .map((s) => s.trim())
+                .filter(Boolean),
+              allowancesXaf: allowances,
+              irppWithheldXaf: Math.round(baseSalary * 0.085),
+            };
             setEmployeesList((prev) => [created, ...prev]);
+            setCustomEmployee360Map((prev) => ({ ...prev, [code]: detail360 }));
             setActionFeedback({
               tone: 'success',
-              text: `Employee ${created.fullName} (${code}) added to registry.`,
+              text: `Employee ${created.fullName} (${code}) added with full 360° profile, contract, and shift roster.`,
             });
             onRecordAudit({
               eventKey: `AUD-${Date.now().toString().slice(-5)}`,
@@ -2532,101 +2853,210 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
             empForm.resetForm();
           })
         }
-        submitLabel="Save Employee Record"
+        submitLabel="Save Full Employee Record"
       >
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-          <div>
-            <label htmlFor="emp-full-name" className="block font-semibold mb-1">Full Name *</label>
-            <input
-              id="emp-full-name"
-              type="text"
-              value={empForm.values.fullName}
-              onChange={(e) => empForm.setField('fullName', e.target.value)}
-              placeholder="e.g. Rodrigue Fotso"
-              className="erp-input w-full"
-            />
-            {empForm.errors.fullName && (
-              <p className="text-xs font-semibold text-[#A12222] mt-1">{empForm.errors.fullName}</p>
-            )}
+        <div className="space-y-4 text-sm">
+          <div className="text-xs font-bold uppercase text-[#17446B] border-b border-[#EDF2F6] pb-1">
+            Identity &amp; Contact Information
           </div>
-          <div>
-            <label htmlFor="emp-role-title" className="block font-semibold mb-1">Job Role / Position *</label>
-            <input
-              id="emp-role-title"
-              type="text"
-              value={empForm.values.roleTitle}
-              onChange={(e) => empForm.setField('roleTitle', e.target.value)}
-              className="erp-input w-full"
-            />
-            {empForm.errors.roleTitle && (
-              <p className="text-xs font-semibold text-[#A12222] mt-1">{empForm.errors.roleTitle}</p>
-            )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="emp-full-name" className="block font-semibold mb-1">Full Name *</label>
+              <input
+                id="emp-full-name"
+                type="text"
+                value={empForm.values.fullName}
+                onChange={(e) => empForm.setField('fullName', e.target.value)}
+                placeholder="e.g. Rodrigue Fotso"
+                className="erp-input w-full"
+              />
+              {empForm.errors.fullName && (
+                <p className="text-xs font-semibold text-[#A12222] mt-1">{empForm.errors.fullName}</p>
+              )}
+            </div>
+            <div>
+              <label htmlFor="emp-email" className="block font-semibold mb-1">Work Email</label>
+              <input
+                id="emp-email"
+                type="email"
+                value={empForm.values.email}
+                onChange={(e) => empForm.setField('email', e.target.value)}
+                placeholder="name@camtransport.cm"
+                className="erp-input w-full"
+              />
+            </div>
+            <div>
+              <label htmlFor="emp-phone" className="block font-semibold mb-1">Mobile Phone</label>
+              <input
+                id="emp-phone"
+                type="tel"
+                value={empForm.values.phone}
+                onChange={(e) => empForm.setField('phone', e.target.value)}
+                className="erp-input w-full tabular-nums"
+              />
+            </div>
+            <div>
+              <label htmlFor="emp-nid" className="block font-semibold mb-1">National ID (CNI / Passport)</label>
+              <input
+                id="emp-nid"
+                type="text"
+                value={empForm.values.nationalId}
+                onChange={(e) => empForm.setField('nationalId', e.target.value)}
+                placeholder="118492019-CM"
+                className="erp-input w-full tabular-nums"
+              />
+            </div>
           </div>
-          <div>
-            <label htmlFor="emp-branch" className="block font-semibold mb-1">Assigned Branch</label>
-            <select
-              id="emp-branch"
-              value={empForm.values.branchId}
-              onChange={(e) => empForm.setField('branchId', e.target.value)}
-              className="erp-input w-full"
-            >
-              {SYNTHETIC_BRANCHES.map((b) => (
-                <option key={b.id} value={b.id}>{b.name}</option>
-              ))}
-            </select>
+
+          <div className="text-xs font-bold uppercase text-[#17446B] border-b border-[#EDF2F6] pb-1 pt-1">
+            Role, Branch, Contract &amp; Shift Roster
           </div>
-          <div>
-            <label htmlFor="emp-phone" className="block font-semibold mb-1">Mobile Phone</label>
-            <input
-              id="emp-phone"
-              type="tel"
-              value={empForm.values.phone}
-              onChange={(e) => empForm.setField('phone', e.target.value)}
-              className="erp-input w-full tabular-nums"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="emp-role-title" className="block font-semibold mb-1">Job Role / Position *</label>
+              <input
+                id="emp-role-title"
+                type="text"
+                value={empForm.values.roleTitle}
+                onChange={(e) => empForm.setField('roleTitle', e.target.value)}
+                className="erp-input w-full"
+              />
+              {empForm.errors.roleTitle && (
+                <p className="text-xs font-semibold text-[#A12222] mt-1">{empForm.errors.roleTitle}</p>
+              )}
+            </div>
+            <div>
+              <label htmlFor="emp-dept" className="block font-semibold mb-1">Department</label>
+              <input
+                id="emp-dept"
+                type="text"
+                value={empForm.values.department}
+                onChange={(e) => empForm.setField('department', e.target.value)}
+                className="erp-input w-full"
+              />
+            </div>
+            <div>
+              <label htmlFor="emp-branch" className="block font-semibold mb-1">Assigned Branch</label>
+              <select
+                id="emp-branch"
+                value={empForm.values.branchId}
+                onChange={(e) => empForm.setField('branchId', e.target.value)}
+                className="erp-input w-full"
+              >
+                {SYNTHETIC_BRANCHES.map((b) => (
+                  <option key={b.id} value={b.id}>{b.name}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="emp-contract" className="block font-semibold mb-1">Contract Type</label>
+              <select
+                id="emp-contract"
+                value={empForm.values.contractType}
+                onChange={(e) => empForm.setField('contractType', e.target.value)}
+                className="erp-input w-full"
+              >
+                <option value="CDI">CDI — Permanent Full-Time</option>
+                <option value="CDD">CDD — Fixed Term</option>
+                <option value="STAGE">Trainee / Internship</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="emp-hire" className="block font-semibold mb-1">Hire / Start Date</label>
+              <input
+                id="emp-hire"
+                type="date"
+                value={empForm.values.hireDate}
+                onChange={(e) => empForm.setField('hireDate', e.target.value)}
+                className="erp-input w-full tabular-nums"
+              />
+            </div>
+            <div>
+              <label htmlFor="emp-shift" className="block font-semibold mb-1">Assigned Shift Window</label>
+              <input
+                id="emp-shift"
+                type="text"
+                value={empForm.values.shiftSchedule}
+                onChange={(e) => empForm.setField('shiftSchedule', e.target.value)}
+                className="erp-input w-full"
+              />
+            </div>
           </div>
-          <div>
-            <label htmlFor="emp-contract" className="block font-semibold mb-1">Contract Type</label>
-            <select
-              id="emp-contract"
-              value={empForm.values.contractType}
-              onChange={(e) => empForm.setField('contractType', e.target.value)}
-              className="erp-input w-full"
-            >
-              <option value="CDI">CDI — Permanent</option>
-              <option value="CDD">CDD — Fixed Term</option>
-              <option value="STAGE">Trainee / Internship</option>
-            </select>
+
+          <div className="text-xs font-bold uppercase text-[#17446B] border-b border-[#EDF2F6] pb-1 pt-1">
+            Compensation, CNPS, Qualifications &amp; Achievements
           </div>
-          <div>
-            <label htmlFor="emp-license" className="block font-semibold mb-1">License / Certification Expiry</label>
-            <input
-              id="emp-license"
-              type="date"
-              value={empForm.values.licenseExpiry}
-              onChange={(e) => empForm.setField('licenseExpiry', e.target.value)}
-              className="erp-input w-full tabular-nums"
-            />
-          </div>
-          <div>
-            <label htmlFor="emp-salary" className="block font-semibold mb-1">Base Monthly Salary (XAF)</label>
-            <input
-              id="emp-salary"
-              type="number"
-              value={empForm.values.baseSalaryXaf}
-              onChange={(e) => empForm.setField('baseSalaryXaf', e.target.value)}
-              className="erp-input w-full tabular-nums"
-            />
-          </div>
-          <div>
-            <label htmlFor="emp-quals" className="block font-semibold mb-1">Primary Qualification</label>
-            <input
-              id="emp-quals"
-              type="text"
-              value={empForm.values.qualifications}
-              onChange={(e) => empForm.setField('qualifications', e.target.value)}
-              className="erp-input w-full"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="emp-salary" className="block font-semibold mb-1">Base Monthly Salary (XAF)</label>
+              <input
+                id="emp-salary"
+                type="number"
+                value={empForm.values.baseSalaryXaf}
+                onChange={(e) => empForm.setField('baseSalaryXaf', e.target.value)}
+                className="erp-input w-full tabular-nums"
+              />
+            </div>
+            <div>
+              <label htmlFor="emp-allow" className="block font-semibold mb-1">Monthly Allowances (XAF)</label>
+              <input
+                id="emp-allow"
+                type="number"
+                value={empForm.values.allowancesXaf}
+                onChange={(e) => empForm.setField('allowancesXaf', e.target.value)}
+                className="erp-input w-full tabular-nums"
+              />
+            </div>
+            <div>
+              <label htmlFor="emp-cnps" className="block font-semibold mb-1">CNPS Social Security Number</label>
+              <input
+                id="emp-cnps"
+                type="text"
+                value={empForm.values.cnpsNumber}
+                onChange={(e) => empForm.setField('cnpsNumber', e.target.value)}
+                className="erp-input w-full tabular-nums"
+              />
+            </div>
+            <div>
+              <label htmlFor="emp-license" className="block font-semibold mb-1">License / Certification Expiry</label>
+              <input
+                id="emp-license"
+                type="date"
+                value={empForm.values.licenseExpiry}
+                onChange={(e) => empForm.setField('licenseExpiry', e.target.value)}
+                className="erp-input w-full tabular-nums"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label htmlFor="emp-quals" className="block font-semibold mb-1">Qualifications &amp; Certifications (comma-separated)</label>
+              <input
+                id="emp-quals"
+                type="text"
+                value={empForm.values.qualifications}
+                onChange={(e) => empForm.setField('qualifications', e.target.value)}
+                className="erp-input w-full"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label htmlFor="emp-ach" className="block font-semibold mb-1">Achievements &amp; Commendations</label>
+              <input
+                id="emp-ach"
+                type="text"
+                value={empForm.values.achievements}
+                onChange={(e) => empForm.setField('achievements', e.target.value)}
+                className="erp-input w-full"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label htmlFor="emp-hist" className="block font-semibold mb-1">Work History Summary</label>
+              <input
+                id="emp-hist"
+                type="text"
+                value={empForm.values.workHistoryNote}
+                onChange={(e) => empForm.setField('workHistoryNote', e.target.value)}
+                className="erp-input w-full"
+              />
+            </div>
           </div>
         </div>
       </QuickPopupModal>
@@ -3201,6 +3631,7 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
         target={entity360Target}
         roleCode={roleCode}
         locale={locale}
+        customEmployee360Map={customEmployee360Map}
         onClose={() => setEntity360Target(null)}
         onOpenDocument={onOpenDocument}
       />

@@ -20,6 +20,8 @@ import {
   DoorOpen,
   LayoutGrid,
   List,
+  ArrowRight,
+  FileText,
 } from 'lucide-react';
 import { LocaleCode, formatDoualaDateTime, formatXaf, t } from '../../i18n/translations';
 import { BackendConnectionStatus } from '../../api/erpClient';
@@ -143,9 +145,10 @@ export const FeedbackBanner: React.FC<{
         <button
           type="button"
           onClick={onDismiss}
-          className="text-sm font-semibold underline shrink-0 min-h-[40px] px-2"
+          className="text-sm font-semibold underline shrink-0 min-h-[40px] px-2 inline-flex items-center gap-1"
         >
-          {dismissLabel}
+          <X className="w-4 h-4" aria-hidden="true" />
+          <span>{dismissLabel}</span>
         </button>
       )}
     </div>
@@ -213,8 +216,9 @@ export const EmptyState: React.FC<{
     <div className="text-lg font-semibold text-[#172B3A]">{title}</div>
     <p className="text-sm text-[#465A69] max-w-md mx-auto">{description}</p>
     {actionLabel && onAction && (
-      <button type="button" onClick={onAction} className="erp-btn-primary">
-        {actionLabel}
+      <button type="button" onClick={onAction} className="erp-btn-primary inline-flex items-center gap-2">
+        <span>{actionLabel}</span>
+        <ArrowRight className="w-4 h-4" aria-hidden="true" />
       </button>
     )}
   </div>
@@ -650,9 +654,10 @@ export const SeatMapAndList: React.FC<{
                     type="button"
                     disabled={disabled}
                     onClick={() => onSelectSeat(seat.code)}
-                    className="px-3 py-1 min-h-[40px] border border-[#D6DFE7] rounded-[4px] font-semibold text-xs disabled:opacity-50"
+                    className="px-3 py-1 min-h-[40px] border border-[#D6DFE7] rounded-[4px] font-semibold text-xs disabled:opacity-50 inline-flex items-center gap-1"
                   >
-                    Select
+                    <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Select</span>
                   </button>
                 </div>
               </div>
@@ -676,6 +681,7 @@ export const ReceiptPreview: React.FC<{
   letterhead?: AgencyLetterheadConfig;
   onVerifyQr?: (docRef: string, docType: string) => void;
   onPrint: () => void;
+  onOpenFullPass?: () => void;
 }> = ({
   pnr,
   passengerName,
@@ -688,6 +694,7 @@ export const ReceiptPreview: React.FC<{
   letterhead,
   onVerifyQr,
   onPrint,
+  onOpenFullPass,
 }) => (
   <div className="erp-panel p-5 space-y-4 print-receipt">
     <div className="flex items-start justify-between gap-3 border-b border-[#D6DFE7] pb-3">
@@ -754,14 +761,26 @@ export const ReceiptPreview: React.FC<{
       </div>
     )}
 
-    <button
-      type="button"
-      onClick={onPrint}
-      className="erp-btn-secondary w-full flex items-center justify-center gap-2 no-print"
-    >
-      <Printer className="w-4 h-4" aria-hidden="true" />
-      <span>{isDuplicate ? 'Reprint Duplicate Receipt' : 'Print Receipt'}</span>
-    </button>
+    <div className="flex flex-col sm:flex-row gap-2 no-print">
+      <button
+        type="button"
+        onClick={onPrint}
+        className="erp-btn-secondary flex-1 flex items-center justify-center gap-2"
+      >
+        <Printer className="w-4 h-4" aria-hidden="true" />
+        <span>{isDuplicate ? 'Reprint Receipt' : 'Print 80mm Receipt'}</span>
+      </button>
+      {onOpenFullPass && (
+        <button
+          type="button"
+          onClick={onOpenFullPass}
+          className="erp-btn-primary flex-1 flex items-center justify-center gap-2"
+        >
+          <FileText className="w-4 h-4" aria-hidden="true" />
+          <span>Full Boarding Pass</span>
+        </button>
+      )}
+    </div>
   </div>
 );
 
@@ -880,44 +899,55 @@ export const OfficialLetterheadBanner: React.FC<{
   docTitle: string;
   onVerifyQr?: (docRef: string, docType: string) => void;
 }> = ({ config, docRef, docType, docTitle, onVerifyQr }) => (
-  <div className="border-b-2 border-[#17446B] pb-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4 bg-white">
-    <div className="flex items-start gap-4">
+  <div className="doc-header-grid bg-white text-[#0F172A]">
+    <div className="flex items-start gap-3.5 min-w-0">
       {config.logoUrl ? (
         <img
           src={config.logoUrl}
           alt={`${config.agencyName} logo`}
-          className="w-16 h-16 object-contain border border-[#D6DFE7] rounded-[6px] p-1 bg-white shrink-0"
+          className="w-[62px] h-[62px] object-contain border border-[#CBD5E1] rounded-[4px] p-1 bg-white shrink-0"
         />
       ) : (
-        <DefaultAgencyEmblem className="w-16 h-16 shrink-0" />
+        <DefaultAgencyEmblem className="w-[62px] h-[62px] shrink-0" />
       )}
-      <div className="space-y-1 text-xs text-[#172B3A]">
-        <div className="text-lg font-bold text-[#17446B] tracking-tight">{config.agencyName}</div>
-        {config.slogan && <div className="text-xs font-medium text-[#465A69]">{config.slogan}</div>}
-        <div className="text-xs text-[#465A69]">
+      <div className="min-w-0 space-y-0.5 text-[11px] leading-[1.4] text-[#0F172A]">
+        <div className="text-[17px] font-bold text-[#17446B] tracking-tight leading-tight">
+          {config.agencyName}
+        </div>
+        {config.slogan && (
+          <div className="text-[11px] font-medium text-[#475569]">{config.slogan}</div>
+        )}
+        <div className="text-[11px] text-[#475569]">
           {config.poBox} · {config.city}
         </div>
-        <div className="text-xs text-[#465A69] tabular-nums">
+        <div className="text-[11px] text-[#475569] tabular-nums">
           Tel: {config.phone} · Email: {config.email}
         </div>
-        <div className="text-[11px] font-semibold text-[#172B3A] tabular-nums">
+        <div className="text-[11px] font-semibold text-[#0F172A] tabular-nums">
           NIU: {config.niuTaxId} · RCCM: {config.rccmNumber}
         </div>
       </div>
     </div>
 
-    <div className="flex items-start gap-4 self-end sm:self-start">
-      <div className="text-right space-y-1">
-        <div className="text-xs font-bold uppercase tracking-wide text-[#17446B]">{docTitle}</div>
-        <div className="text-xs font-mono font-semibold text-[#172B3A] tabular-nums">Ref: {docRef}</div>
+    <div className="flex items-start gap-3.5 justify-end shrink-0">
+      <div className="text-right space-y-1 max-w-[190px]">
+        <div className="text-[11px] font-bold uppercase tracking-wider text-[#17446B] leading-snug">
+          {docTitle}
+        </div>
+        <div className="text-[12px] font-mono font-bold text-[#0F172A] tabular-nums">
+          Ref: {docRef}
+        </div>
+        <div className="text-[10px] text-[#475569]">Authentic QR Record</div>
       </div>
-      <QrCodeDisplay
-        docRef={docRef}
-        docType={docType}
-        size={82}
-        showVerifyLink={Boolean(onVerifyQr)}
-        onOpenVerify={onVerifyQr}
-      />
+      <div className="shrink-0 bg-white border border-[#CBD5E1] rounded-[4px] p-1">
+        <QrCodeDisplay
+          docRef={docRef}
+          docType={docType}
+          size={76}
+          showVerifyLink={Boolean(onVerifyQr)}
+          onOpenVerify={onVerifyQr}
+        />
+      </div>
     </div>
   </div>
 );
@@ -925,42 +955,46 @@ export const OfficialLetterheadBanner: React.FC<{
 export const OfficialStampAndSignatureBlock: React.FC<{
   config: AgencyLetterheadConfig;
 }> = ({ config }) => (
-  <div className="pt-4 mt-4 border-t border-[#D6DFE7] grid grid-cols-1 sm:grid-cols-2 gap-6 printable-section-keep">
-    <div className="space-y-2">
-      <div className="text-xs font-bold text-[#465A69] uppercase tracking-wide">Official Agency Stamp</div>
+  <div className="doc-signatory-grid doc-keep-together bg-white text-[#0F172A]">
+    <div className="space-y-1.5">
+      <div className="text-[10px] font-bold text-[#475569] uppercase tracking-wider">
+        Official Agency Stamp
+      </div>
       {config.stampUrl ? (
         <img
           src={config.stampUrl}
           alt="Official agency stamp"
-          className="h-24 w-36 object-contain border border-[#D6DFE7] rounded-[6px] p-1 bg-white"
+          className="h-[78px] w-[136px] object-contain border border-[#CBD5E1] rounded-[4px] p-1 bg-white"
         />
       ) : (
-        <div className="inline-flex items-center justify-center w-44 h-24 border-2 border-dashed border-[#17446B] rounded-[8px] px-3 text-center">
+        <div className="inline-flex items-center justify-center w-[190px] h-[76px] border border-dashed border-[#17446B] rounded-[4px] px-3 text-center bg-white">
           <div>
-            <div className="text-[11px] font-bold text-[#17446B] uppercase leading-snug">{config.stampText}</div>
-            <div className="text-[10px] text-[#465A69] mt-1 tabular-nums">{config.city}</div>
+            <div className="text-[10px] font-bold text-[#17446B] uppercase leading-snug">
+              {config.stampText}
+            </div>
+            <div className="text-[10px] text-[#475569] mt-0.5 tabular-nums">{config.city}</div>
           </div>
         </div>
       )}
     </div>
 
-    <div className="space-y-2 sm:text-right">
-      <div className="text-xs font-bold text-[#465A69] uppercase tracking-wide">Authorized Signature</div>
-      <div className="sm:flex sm:flex-col sm:items-end">
-        {config.signatureUrl ? (
-          <img
-            src={config.signatureUrl}
-            alt="Authorized signature"
-            className="h-16 w-44 object-contain border-b border-[#172B3A] pb-1 bg-white"
-          />
-        ) : (
-          <div className="h-14 w-52 border-b border-[#172B3A] flex items-end pb-1 sm:justify-end">
-            <span className="font-serif italic text-base text-[#17446B]">{config.signatureName}</span>
-          </div>
-        )}
-        <div className="text-xs font-bold text-[#172B3A] mt-1">{config.signatureName}</div>
-        <div className="text-[11px] text-[#465A69]">{config.signatureTitle}</div>
+    <div className="space-y-1.5 text-right flex flex-col items-end">
+      <div className="text-[10px] font-bold text-[#475569] uppercase tracking-wider">
+        Authorized Signature
       </div>
+      {config.signatureUrl ? (
+        <img
+          src={config.signatureUrl}
+          alt="Authorized signature"
+          className="h-[54px] w-[180px] object-contain border-b border-[#0F172A] pb-1 bg-white"
+        />
+      ) : (
+        <div className="h-[50px] w-[210px] border-b border-[#0F172A] flex items-end pb-1 justify-end">
+          <span className="font-serif italic text-[16px] text-[#17446B]">{config.signatureName}</span>
+        </div>
+      )}
+      <div className="text-[12px] font-bold text-[#0F172A]">{config.signatureName}</div>
+      <div className="text-[11px] text-[#475569]">{config.signatureTitle}</div>
     </div>
   </div>
 );

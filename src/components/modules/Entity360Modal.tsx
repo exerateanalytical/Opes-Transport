@@ -1,12 +1,14 @@
 import React from 'react';
 import {
   EmployeeRecord,
+  Employee360Detail,
   EMPLOYEE_360_MAP,
   VehicleRecord,
   VEHICLE_360_MAP,
   SupplierRecord,
   CorporateClientRecord,
   ParcelRecord,
+  TripRecord,
   PARCEL_TIMELINES,
 } from '../../data/domainSeedData';
 import { canSeeRestrictedSalary, maskPhoneForRole } from '../../auth/rbacEngine';
@@ -32,15 +34,17 @@ export type Entity360Target =
   | { kind: 'VEHICLE'; vehicle: VehicleRecord }
   | { kind: 'SUPPLIER'; supplier: SupplierRecord }
   | { kind: 'CORPORATE'; client: CorporateClientRecord }
-  | { kind: 'PARCEL'; parcel: ParcelRecord };
+  | { kind: 'PARCEL'; parcel: ParcelRecord }
+  | { kind: 'TRIP'; trip: TripRecord };
 
 export const Entity360Modal: React.FC<{
   target: Entity360Target | null;
   roleCode: string;
   locale: LocaleCode;
+  customEmployee360Map?: Record<string, Employee360Detail>;
   onClose: () => void;
   onOpenDocument: (doc: DocumentTemplatePayload) => void;
-}> = ({ target, roleCode, locale, onClose, onOpenDocument }) => {
+}> = ({ target, roleCode, locale, customEmployee360Map, onClose, onOpenDocument }) => {
   if (!target) return null;
 
   return (
@@ -61,12 +65,14 @@ export const Entity360Modal: React.FC<{
             {target.kind === 'SUPPLIER' && <Building className="w-6 h-6 text-[#17446B]" aria-hidden="true" />}
             {target.kind === 'CORPORATE' && <Briefcase className="w-6 h-6 text-[#17446B]" aria-hidden="true" />}
             {target.kind === 'PARCEL' && <Package className="w-6 h-6 text-[#17446B]" aria-hidden="true" />}
+            {target.kind === 'TRIP' && <Bus className="w-6 h-6 text-[#17446B]" aria-hidden="true" />}
             <h2 id="entity-360-title" className="text-xl font-bold text-[#172B3A]">
               {target.kind === 'EMPLOYEE' && `${target.employee.fullName.replace(' (DEMO)', '')} — 360° Staff Profile`}
               {target.kind === 'VEHICLE' && `Coach ${target.vehicle.plate} — 360° Fleet Profile`}
               {target.kind === 'SUPPLIER' && `${target.supplier.name} — 360° Supplier Profile`}
               {target.kind === 'CORPORATE' && `${target.client.name} — 360° Corporate Account`}
               {target.kind === 'PARCEL' && `Waybill ${target.parcel.waybill} — 360° Parcel Custody`}
+              {target.kind === 'TRIP' && `Departure ${target.trip.tripCode} — 360° Dispatch & Load Profile`}
             </h2>
           </div>
           <button
@@ -81,20 +87,22 @@ export const Entity360Modal: React.FC<{
 
         {target.kind === 'EMPLOYEE' && (() => {
           const emp = target.employee;
-          const d = EMPLOYEE_360_MAP[emp.code];
+          const d = customEmployee360Map?.[emp.code] || EMPLOYEE_360_MAP[emp.code];
           const salaryAllowed = canSeeRestrictedSalary(roleCode);
           return (
             <div className="space-y-5 text-sm">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 erp-panel-muted p-4">
-                <div><span className="text-xs text-[#465A69] block">Employee ID</span><strong className="tabular-nums">{emp.code}</strong></div>
-                <div><span className="text-xs text-[#465A69] block">Position & Branch</span><strong>{emp.roleTitle} · {emp.branchId}</strong></div>
-                <div><span className="text-xs text-[#465A69] block">Contract & Hire Date</span><strong>{d?.contractType || 'CDI'} · {d?.hireDate || '2021-01-01'}</strong></div>
-                <div><span className="text-xs text-[#465A69] block">Contact Phone</span><strong className="tabular-nums">{maskPhoneForRole(d?.phone || '+237677000000', roleCode)}</strong></div>
-                <div><span className="text-xs text-[#465A69] block">CNPS Registration</span><strong className="tabular-nums">{d?.cnpsNumber || 'CM-300-001'}</strong></div>
+                <div><span className="text-xs text-[#465A69] block">Employee ID &amp; Dept</span><strong className="tabular-nums">{emp.code} · {d?.department || 'Operations'}</strong></div>
+                <div><span className="text-xs text-[#465A69] block">Position &amp; Branch</span><strong>{emp.roleTitle} · {emp.branchId}</strong></div>
+                <div><span className="text-xs text-[#465A69] block">Contract &amp; Hire Date</span><strong>{d?.contractType || 'CDI'} · {d?.hireDate || '2026-01-01'}</strong></div>
+                <div><span className="text-xs text-[#465A69] block">Phone &amp; Email</span><strong className="tabular-nums">{maskPhoneForRole(d?.phone || '+237677000000', roleCode)}</strong>{d?.email && <span className="block text-xs text-[#465A69]">{d.email}</span>}</div>
+                <div><span className="text-xs text-[#465A69] block">CNPS / National ID</span><strong className="tabular-nums">{d?.cnpsNumber || 'CM-300-001'}{d?.nationalId ? ` · ${d.nationalId}` : ''}</strong></div>
                 <div>
-                  <span className="text-xs text-[#465A69] block">Monthly Base Salary</span>
+                  <span className="text-xs text-[#465A69] block">Monthly Salary &amp; Allowances</span>
                   <strong>
-                    {salaryAllowed ? formatXaf(emp.baseSalaryXaf, locale) : <span className="text-[#7A4600]">{t(locale, 'redactedField')}</span>}
+                    {salaryAllowed
+                      ? `${formatXaf(emp.baseSalaryXaf, locale)} (+${formatXaf(d?.allowancesXaf || 0, locale)})`
+                      : <span className="text-[#7A4600]">{t(locale, 'redactedField')}</span>}
                   </strong>
                 </div>
               </div>
@@ -498,6 +506,70 @@ export const Entity360Modal: React.FC<{
                 >
                   <FileText className="w-4 h-4" aria-hidden="true" />
                   <span>Preview & Print Waybill</span>
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+
+        {target.kind === 'TRIP' && (() => {
+          const tr = target.trip;
+          const loadPct = Math.round((tr.occupiedSeats.length / Math.max(tr.totalSeats, 1)) * 100);
+          const estRevenue = tr.occupiedSeats.length * tr.fareXaf;
+          return (
+            <div className="space-y-5 text-sm">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 erp-panel-muted p-4">
+                <div><span className="text-xs text-[#465A69] block">Trip Code &amp; Corridor</span><strong>{tr.tripCode} · {tr.originCity} → {tr.destCity}</strong></div>
+                <div><span className="text-xs text-[#465A69] block">Assigned Coach &amp; Safety</span><strong>{tr.vehiclePlate} · {tr.safetyCleared ? 'Safety Cleared' : 'Safety Hold'}</strong></div>
+                <div><span className="text-xs text-[#465A69] block">Departure Crew</span><strong>{tr.driverName.replace(' (DEMO)', '')} / {tr.conductorName.replace(' (DEMO)', '')}</strong></div>
+                <div><span className="text-xs text-[#465A69] block">70-Seat Occupancy</span><strong className="tabular-nums">{tr.occupiedSeats.length} / {tr.totalSeats} ({loadPct}%)</strong></div>
+                <div><span className="text-xs text-[#465A69] block">Distance &amp; Est. Diesel</span><strong className="tabular-nums">{tr.distanceKm} km · {tr.fuelLitersEst} L</strong></div>
+                <div><span className="text-xs text-[#465A69] block">Ticketed Fare Revenue</span><strong className="tabular-nums text-[#17446B]">{formatXaf(estRevenue, locale)}</strong></div>
+              </div>
+
+              <div className="erp-panel p-4 space-y-2 text-xs">
+                <div className="font-bold text-[#172B3A]">Confirmed Seat Allocations ({tr.occupiedSeats.length} Seats)</div>
+                <div className="flex flex-wrap gap-1.5 tabular-nums">
+                  {tr.occupiedSeats.map((s) => (
+                    <span key={s} className="px-2 py-1 border border-[#D6DFE7] bg-[#F6F8FA] rounded-[4px] font-semibold">
+                      Seat {s}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <div className="pt-2 border-t border-[#EDF2F6]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenDocument({
+                      kind: 'TRIP_MANIFEST',
+                      docRef: `MAN-${tr.tripCode}-2026`,
+                      recipientTitle: `${tr.originCity} → ${tr.destCity} (${tr.tripCode})`,
+                      recipientSubtitle: `Coach ${tr.vehiclePlate} · Driver: ${tr.driverName.replace(' (DEMO)', '')}`,
+                      subjectLine: `Official Departure Manifest & Crew Dispatch Release (${tr.totalSeats}-Seater Coach)`,
+                      issueDate: tr.departureIso.slice(0, 10),
+                      validUntilOrPeriod: tr.dispatchState.replace(/_/g, ' '),
+                      metaFields: [
+                        { label: 'Conductor', value: tr.conductorName.replace(' (DEMO)', '') },
+                        { label: 'Confirmed Seats', value: `${tr.occupiedSeats.length} / ${tr.totalSeats}` },
+                        { label: 'Safety Status', value: tr.safetyCleared ? 'INDEPENDENT RELEASED' : 'SAFETY HOLD' },
+                        { label: 'Corridor Distance', value: `${tr.distanceKm} km` },
+                      ],
+                      lineItems: tr.occupiedSeats.map((seatCode, idx) => ({
+                        description: `Boarded Passenger #${idx + 1} — Assigned Seat ${seatCode}`,
+                        qty: 1,
+                        unitPriceXaf: tr.fareXaf,
+                        totalXaf: tr.fareXaf,
+                      })),
+                      notes: 'Driver & Conductor must retain stamped manifest onboard for highway gendarmerie and terminal gate verification.',
+                    });
+                  }}
+                  className="erp-btn-primary inline-flex items-center gap-2"
+                >
+                  <FileText className="w-4 h-4" aria-hidden="true" />
+                  <span>Preview &amp; Print Trip Manifest</span>
                 </button>
               </div>
             </div>
