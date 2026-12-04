@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   AgencyLetterheadConfig,
   OfficialLetterheadBanner,
@@ -14,6 +14,12 @@ import {
   exportWordDocument,
   ExcelWorksheetSpec,
 } from '../../utils/documentExporters';
+import {
+  PdfOrientation,
+  PdfWatermark,
+  downloadStandalonePrintableDocument,
+  generateBrandedPdf,
+} from '../../services/documentGeneratorService';
 import {
   Printer,
   ShieldCheck,
@@ -156,6 +162,9 @@ export const DocumentTemplateModal: React.FC<{
   onClose: () => void;
   onVerifyQr: (docRef: string, docType: string) => void;
 }> = ({ open, doc, letterhead, roleCode, locale, onClose, onVerifyQr }) => {
+  const [pdfOrientation, setPdfOrientation] = useState<PdfOrientation>('portrait');
+  const [pdfWatermark, setPdfWatermark] = useState<PdfWatermark>('NONE');
+
   if (!open || !doc) return null;
 
   const isConfidentialSalary = doc.kind === 'PAYSLIP' || doc.kind === 'EMPLOYMENT_CONTRACT';
@@ -163,6 +172,24 @@ export const DocumentTemplateModal: React.FC<{
   const subtotal = doc.lineItems.reduce((s, li) => s + li.totalXaf, 0);
   const verifyUrl = buildVerifyUrl(doc.docRef, doc.kind);
   const kindLabel = DOCUMENT_KIND_LABELS[doc.kind];
+
+  const handlePrintBrandedPdf = async () => {
+    await generateBrandedPdf(doc, letterhead, {
+      orientation: pdfOrientation,
+      watermark: pdfWatermark,
+      includeStampAndSignature: true,
+      includeQrCode: true,
+    });
+  };
+
+  const handleDownloadStandaloneA4 = async () => {
+    await downloadStandalonePrintableDocument(doc, letterhead, {
+      orientation: pdfOrientation,
+      watermark: pdfWatermark,
+      includeStampAndSignature: true,
+      includeQrCode: true,
+    });
+  };
 
   const handleExportWord = async () => {
     await exportWordDocument(
@@ -274,6 +301,26 @@ export const DocumentTemplateModal: React.FC<{
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="PDF Orientation"
+              value={pdfOrientation}
+              onChange={(e) => setPdfOrientation(e.target.value as PdfOrientation)}
+              className="erp-input min-h-[38px] text-xs py-1 px-2"
+            >
+              <option value="portrait">A4 Portrait</option>
+              <option value="landscape">A4 Paysage</option>
+            </select>
+            <select
+              aria-label="PDF Watermark"
+              value={pdfWatermark}
+              onChange={(e) => setPdfWatermark(e.target.value as PdfWatermark)}
+              className="erp-input min-h-[38px] text-xs py-1 px-2"
+            >
+              <option value="NONE">Sans filigrane</option>
+              <option value="ORIGINAL">ORIGINAL</option>
+              <option value="COPIE CERTIFIÉE">COPIE CERTIFIÉE</option>
+              <option value="PROJET / DRAFT">PROJET</option>
+            </select>
             <button
               type="button"
               onClick={() => void handleExportWord()}
@@ -281,7 +328,7 @@ export const DocumentTemplateModal: React.FC<{
               title="Download Microsoft Word (.doc) with Letterhead"
             >
               <FileDown className="w-4 h-4 text-[#17446B]" aria-hidden="true" />
-              <span>Word (.doc)</span>
+              <span>Word</span>
             </button>
             <button
               type="button"
@@ -290,7 +337,7 @@ export const DocumentTemplateModal: React.FC<{
               title="Download Microsoft Excel (.xls) Spreadsheet"
             >
               <FileSpreadsheet className="w-4 h-4 text-[#176448]" aria-hidden="true" />
-              <span>Excel (.xls)</span>
+              <span>Excel</span>
             </button>
             <button
               type="button"
@@ -300,6 +347,15 @@ export const DocumentTemplateModal: React.FC<{
             >
               <FileDown className="w-4 h-4 text-[#465A69]" aria-hidden="true" />
               <span>CSV</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleDownloadStandaloneA4()}
+              className="erp-btn-secondary min-h-[40px] px-3 text-xs inline-flex items-center gap-1.5"
+              title="Download Standalone Branded A4 HTML Archive"
+            >
+              <FileDown className="w-4 h-4 text-[#17446B]" aria-hidden="true" />
+              <span>Archive A4</span>
             </button>
             <button
               type="button"
@@ -314,11 +370,11 @@ export const DocumentTemplateModal: React.FC<{
             </button>
             <button
               type="button"
-              onClick={triggerCleanDocumentPrint}
+              onClick={() => void handlePrintBrandedPdf()}
               className="erp-btn-primary min-h-[40px] px-4 text-xs inline-flex items-center gap-1.5"
             >
               <Printer className="w-4 h-4" aria-hidden="true" />
-              <span>Print / PDF</span>
+              <span>Print / Branded PDF</span>
             </button>
             <button
               type="button"
@@ -333,7 +389,11 @@ export const DocumentTemplateModal: React.FC<{
         </div>
 
         <div className="flex-1 overflow-y-auto p-3 sm:p-6 bg-[#E2E8F0]">
-          <article id="cam-official-doc-sheet" className="official-doc-sheet space-y-4">
+          <article
+            id="cam-official-doc-sheet"
+            className={`official-doc-sheet space-y-4 ${pdfOrientation === 'landscape' ? 'landscape-sheet' : ''}`}
+          >
+            {pdfWatermark !== 'NONE' && <div className="doc-watermark">{pdfWatermark}</div>}
             <OfficialLetterheadBanner
               config={letterhead}
               docRef={doc.docRef}

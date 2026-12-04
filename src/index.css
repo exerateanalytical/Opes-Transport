@@ -199,6 +199,7 @@ html, body {
 
 /* Institutional A4 Document Sheet: identical geometry on screen preview and PDF print */
 .official-doc-sheet {
+  position: relative;
   width: 100%;
   max-width: 794px;
   margin: 0 auto;
@@ -213,6 +214,43 @@ html, body {
   box-shadow: none;
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
+}
+
+.official-doc-sheet.landscape-sheet {
+  max-width: 1122px;
+}
+
+.doc-watermark {
+  position: absolute;
+  top: 42%;
+  left: 50%;
+  transform: translate(-50%, -50%) rotate(-32deg);
+  font-size: 56px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: rgba(23, 68, 107, 0.07);
+  pointer-events: none;
+  user-select: none;
+  white-space: nowrap;
+  z-index: 0;
+}
+
+.doc-page-break {
+  break-before: page;
+  page-break-before: always;
+  padding-top: 8px;
+}
+
+.doc-pdf-footer {
+  margin-top: 14px;
+  padding-top: 8px;
+  border-top: 1px solid #CBD5E1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10px;
+  color: #475569;
 }
 
 .official-doc-sheet * {
@@ -304,6 +342,13 @@ html, body {
     size: A4 portrait;
     margin: 12mm;
   }
+  @page landscape-page {
+    size: A4 landscape;
+    margin: 10mm;
+  }
+  body.printing-landscape .printable-doc-stage {
+    page: landscape-page;
+  }
   .no-print {
     display: none !important;
   }
@@ -369,6 +414,10 @@ html, body {
   .printable-section-keep {
     break-inside: avoid;
     page-break-inside: avoid;
+  }
+  .doc-page-break {
+    break-before: page !important;
+    page-break-before: always !important;
   }
   .print-receipt {
     width: 82mm;

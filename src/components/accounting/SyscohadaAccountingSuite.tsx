@@ -41,6 +41,16 @@ import {
 import { GeneralLedgerModule } from './GeneralLedgerModule';
 import { FinancialAnalyticsDashboard } from './FinancialAnalyticsDashboard';
 import {
+  AuditTrailModule,
+  useAccountingAutoAuditCapture,
+} from './AuditTrailModule';
+import { DocumentGeneratorCenter } from './DocumentGeneratorCenter';
+import {
+  GeneratedDocumentRecord,
+  buildCompleteLiassePdfDocument,
+  generateBrandedPdf,
+} from '../../services/documentGeneratorService';
+import {
   StructuredDocumentTable,
   exportCompleteSyscohadaExcelPack,
   exportStatementCsv,
@@ -52,6 +62,7 @@ import {
   BarChart3,
   BookOpen,
   CheckCircle2,
+  FileCheck2,
   FileSpreadsheet,
   FileText,
   Lock,
@@ -76,6 +87,7 @@ type AccountingTab =
   | 'SUBLEDGERS'
   | 'CLOSE_TAX'
   | 'PROJECTIONS'
+  | 'DOC_GENERATOR'
   | 'AUDIT';
 
 type StatementSubView = 'BILAN' | 'CDR' | 'TFT' | 'BALANCE' | 'GRAND_LIVRE' | 'NOTES_ANNEXES';
@@ -154,7 +166,32 @@ export const SyscohadaAccountingSuite: React.FC<SyscohadaAccountingSuiteProps> =
   const [journals, setJournals] = useState<SyscohadaJournalEntry[]>(INITIAL_SYSCOHADA_JOURNALS);
   const [subledgers, setSubledgers] = useState<SubledgerItemRecord[]>(INITIAL_SUBLEDGER_ITEMS);
   const [periods, setPeriods] = useState<FiscalPeriodRecord[]>(INITIAL_FISCAL_PERIODS);
+  const [generatedDocs, setGeneratedDocs] = useState<GeneratedDocumentRecord[]>([]);
   const [banner, setBanner] = useState<{ tone: 'success' | 'warning' | 'danger' | 'info'; text: string } | null>(null);
+
+  // Automatic real-time Audit Trail capture across all Accounting state & user actions
+  const { autoEvents, logCustomAuditEvent } = useAccountingAutoAuditCapture({
+    accounts,
+    journals,
+    periods,
+    subledgers,
+    generatedDocs,
+    activeTab,
+    roleCode,
+    branchId,
+  });
+
+  const handleRecordGeneratedDoc = (rec: GeneratedDocumentRecord) => {
+    setGeneratedDocs((prev) => [rec, ...prev]);
+    onRecordAudit({
+      eventKey: `DOC-${rec.fingerprint.slice(0, 6)}`,
+      actor: `${roleCode.toLowerCase()}.user`,
+      role: roleCode,
+      command: `accounting.docgen.${rec.kind.toLowerCase()}`,
+      decision: 'ALLOW',
+      reason: `${rec.docRef}_${rec.orientation.toUpperCase()}`,
+    });
+  };
 
   // Filters
   const [coaSearch, setCoaSearch] = useState('');
@@ -1032,7 +1069,8 @@ export const SyscohadaAccountingSuite: React.FC<SyscohadaAccountingSuiteProps> =
     { id: 'SUBLEDGERS', label: 'Tiers AR/AP & Âgé', Icon: Users },
     { id: 'CLOSE_TAX', label: 'Clôture & TVA/IS', Icon: Lock },
     { id: 'PROJECTIONS', label: 'Projections 12M', Icon: TrendingUp },
-    { id: 'AUDIT', label: 'Audit & Traçabilité', Icon: ShieldCheck },
+    { id: 'DOC_GENERATOR', label: 'Générateur PDF Officiel', Icon: FileCheck2 },
+    { id: 'AUDIT', label: 'Audit Trail (Auto)', Icon: ShieldCheck },
   ];
 
   const analyticalBranches = [
@@ -1089,11 +1127,32 @@ export const SyscohadaAccountingSuite: React.FC<SyscohadaAccountingSuiteProps> =
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            onClick={() => {
+              void (async () => {
+                const rec = await generateBrandedPdf(
+                  buildCompleteLiassePdfDocument(statements, 'Exercice 2026'),
+                  letterhead,
+                  { orientation: 'portrait', watermark: 'ORIGINAL', includeStampAndSignature: true, includeQrCode: true, pageBreakBetweenTables: true }
+                );
+                handleRecordGeneratedDoc(rec);
+                setBanner({
+                  tone: 'success',
+                  text: `Liasse Complète SYSCOHADA PDF générée (${rec.docRef}, empreinte ${rec.fingerprint}).`,
+                });
+              })();
+            }}
+            className="erp-btn-primary min-h-[40px] px-3 text-xs inline-flex items-center gap-1.5"
+          >
+            <Printer className="w-4 h-4" aria-hidden="true" />
+            <span>PDF Liasse Complète</span>
+          </button>
+          <button
+            type="button"
             onClick={() => openStatementDocument('BILAN')}
             className="erp-btn-secondary min-h-[40px] px-3 text-xs inline-flex items-center gap-1.5"
           >
-            <Printer className="w-4 h-4 text-[#17446B]" aria-hidden="true" />
-            <span>Bilan Letterhead / PDF</span>
+            <FileCheck2 className="w-4 h-4 text-[#17446B]" aria-hidden="true" />
+            <span>Aperçu Bilan A4</span>
           </button>
           <button
             type="button"
@@ -2584,124 +2643,37 @@ export const SyscohadaAccountingSuite: React.FC<SyscohadaAccountingSuiteProps> =
         </div>
       )}
 
-      {/* 8. AUDIT TRAIL & CRYPTOGRAPHIC TRACEABILITY */}
+      {/* 8. FORMAL BRANDED PDF DOCUMENT GENERATOR STUDIO */}
+      {activeTab === 'DOC_GENERATOR' && (
+        <DocumentGeneratorCenter
+          statements={statements}
+          accounts={accounts}
+          journals={journals}
+          projections={projections}
+          scenarioLabel={scenario.scenarioName}
+          letterhead={letterhead}
+          locale={locale}
+          generatedDocs={generatedDocs}
+          onDocumentGenerated={handleRecordGeneratedDoc}
+          onOpenPreviewModal={onOpenDocument}
+        />
+      )}
+
+      {/* 9. AUTOMATIC AUDIT TRAIL & CRYPTOGRAPHIC TRACEABILITY */}
       {activeTab === 'AUDIT' && (
-        <div className="space-y-5">
-          <div className="erp-panel p-5 flex flex-wrap items-center justify-between gap-3">
-            <div className="space-y-1">
-              <h3 className="text-base font-bold text-[#172B3A]">
-                Piste d&apos;Audit Fiable (PAF), Séparation Maker-Checker &amp; Chaîne SHA-256
-              </h3>
-              <p className="text-xs text-[#465A69]">
-                Chaque écriture comptable est liée cryptographiquement à la pièce précédente et à son document métier d&apos;origine (Ticket, Colis, Bon de Commande, Paie).
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => exportSyscohadaFecAuditFile(accounts, journals, letterhead.niuTaxId, '2026-12')}
-                className="erp-btn-secondary min-h-[38px] px-3 text-xs inline-flex items-center gap-1.5"
-              >
-                <FileDown className="w-4 h-4" aria-hidden="true" />
-                <span>Télécharger FEC (.txt)</span>
-              </button>
-              <button
-                type="button"
-                onClick={openAuditReportDoc}
-                className="erp-btn-primary min-h-[38px] px-3.5 text-xs inline-flex items-center gap-1.5"
-              >
-                <Printer className="w-4 h-4" aria-hidden="true" />
-                <span>Rapport d&apos;Audit (PDF / Word / Excel)</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <MetricCard
-              label="Intégrité Chaîne de Hachage"
-              value="100% Vérifiée"
-              detail={`${journals.length} pièces liées sans rupture`}
-              tone="success"
-            />
-            <MetricCard
-              label="Contrôle Maker ≠ Checker"
-              value="Actif (SoD)"
-              detail="Suppression interdite — Contre-passation seule"
-              tone="info"
-            />
-            <MetricCard
-              label="Journal d'Événements Audit"
-              value={`${auditChain.length} Événements`}
-              detail="Horodatage Africa/Douala + Hash"
-            />
-          </div>
-
-          <div className="overflow-x-auto border border-[#D6DFE7] rounded-[8px] bg-white">
-            <div className="bg-[#EDF2F6] px-4 py-2.5 text-xs font-bold uppercase tracking-wide text-[#465A69]">
-              Lignée Comptable End-to-End (Document Métier → Pièce SYSCOHADA → Visa → Hash)
-            </div>
-            <table className="w-full text-left text-xs sm:text-sm">
-              <thead className="bg-[#F6F8FA] text-[#465A69]">
-                <tr>
-                  <th className="p-3 font-semibold">Pièce N°</th>
-                  <th className="p-3 font-semibold">Origine Métier</th>
-                  <th className="p-3 font-semibold">Saisi Par (Maker)</th>
-                  <th className="p-3 font-semibold">Validé Par (Checker)</th>
-                  <th className="p-3 font-semibold">Chaîne Hash (Prev → Digest)</th>
-                  <th className="p-3 font-semibold">Statut</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#EDF2F6]">
-                {journals.map((j) => (
-                  <tr key={j.id} className="hover:bg-[#F6F8FA]">
-                    <td className="p-3 tabular-nums font-bold text-[#17446B]">{j.journalNo}</td>
-                    <td className="p-3 tabular-nums">{j.sourceModule} · {j.sourceDocRef}</td>
-                    <td className="p-3">{j.makerName}</td>
-                    <td className="p-3">{j.approverName || 'En attente'}</td>
-                    <td className="p-3 font-mono text-[11px] text-[#465A69]">
-                      {j.prevHashDigest.slice(0, 8)} → <strong className="text-[#172B3A]">{j.hashDigest.slice(0, 12)}</strong>
-                    </td>
-                    <td className="p-3">
-                      <StatusLabel tone={j.status === 'POSTED' ? 'success' : 'warning'} label={j.status} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="overflow-x-auto border border-[#D6DFE7] rounded-[8px] bg-white">
-            <div className="bg-[#EDF2F6] px-4 py-2.5 text-xs font-bold uppercase tracking-wide text-[#465A69]">
-              Journal Immuable des Décisions &amp; Actions ERP
-            </div>
-            <table className="w-full text-left text-xs sm:text-sm">
-              <thead className="bg-[#F6F8FA] text-[#465A69]">
-                <tr>
-                  <th className="p-3 font-semibold">#</th>
-                  <th className="p-3 font-semibold">Acteur / Rôle</th>
-                  <th className="p-3 font-semibold">Action / Commande</th>
-                  <th className="p-3 font-semibold">Décision</th>
-                  <th className="p-3 font-semibold">Motif</th>
-                  <th className="p-3 font-semibold">Hash</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#EDF2F6]">
-                {auditChain.slice(0, 20).map((a) => (
-                  <tr key={`${a.seq}-${a.eventKey}`}>
-                    <td className="p-2.5 tabular-nums font-bold">{a.seq}</td>
-                    <td className="p-2.5">{a.actor} ({a.role})</td>
-                    <td className="p-2.5 font-mono text-xs">{a.command}</td>
-                    <td className="p-2.5">
-                      <StatusLabel tone={a.decision === 'ALLOW' ? 'success' : 'danger'} label={a.decision} />
-                    </td>
-                    <td className="p-2.5 text-xs">{a.reason}</td>
-                    <td className="p-2.5 font-mono text-[11px] text-[#465A69]">{a.digest.slice(0, 12)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <AuditTrailModule
+          accounts={accounts}
+          journals={journals}
+          auditChain={auditChain}
+          capturedEvents={autoEvents}
+          roleCode={roleCode}
+          branchId={branchId}
+          locale={locale}
+          letterhead={letterhead}
+          onOpenDocument={onOpenDocument}
+          onLogCustomAudit={logCustomAuditEvent}
+          onDocumentGenerated={handleRecordGeneratedDoc}
+        />
       )}
     </div>
   );
