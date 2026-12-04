@@ -46,7 +46,9 @@ export interface LedgerExportFilterOptions {
   dateFrom?: string;
   dateTo?: string;
   accountCode?: string;
+  ohadaClass?: string;
   journalCode?: JournalCode | 'ALL';
+  searchQuery?: string;
   includeUnposted?: boolean;
   filenamePrefix?: string;
 }
@@ -1251,6 +1253,7 @@ function filterLedgerJournals(
     hashDigest: string;
   }
 
+  const searchTerm = (options.searchQuery || '').trim().toLowerCase();
   const lines: FlattenedLedgerLine[] = [];
   filteredJournals.forEach((j) => {
     j.lines.forEach((ln) => {
@@ -1263,6 +1266,16 @@ function filterLedgerJournals(
         return;
       }
       const acct = accountMap.get(ln.accountCode);
+      const rawClass = acct?.ohadaClass || '6';
+      if (options.ohadaClass && options.ohadaClass !== 'ALL' && rawClass !== options.ohadaClass) {
+        return;
+      }
+      if (searchTerm) {
+        const hay = `${j.journalNo} ${ln.accountCode} ${acct?.name || ln.accountCode} ${ln.label} ${j.sourceDocRef} ${ln.costCenter} ${ln.lettrage || ''}`.toLowerCase();
+        if (!hay.includes(searchTerm)) {
+          return;
+        }
+      }
       lines.push({
         postingDate: j.postingDate,
         periodCode: j.periodCode,

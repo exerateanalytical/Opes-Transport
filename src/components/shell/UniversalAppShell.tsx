@@ -7,7 +7,11 @@ import {
   WorkflowTaskItem,
   AuditChainEntry,
 } from '../../data/domainSeedData';
-import { getRoleWorkspace, canRoleReadPage } from '../../auth/rbacEngine';
+import {
+  EXTENDED_ROLE_WORKSPACES,
+  getRoleWorkspace,
+  canRoleReadPage,
+} from '../../auth/rbacEngine';
 import {
   clearInMemorySession,
   completePkceCallback,
@@ -41,6 +45,11 @@ import {
   DocumentTemplatePayload,
 } from '../documents/DocumentTemplateModal';
 import {
+  BudgetNotificationService,
+  BudgetThresholdAlert,
+} from '../../services/accounting/BudgetNotificationService';
+import {
+  AlertTriangle,
   Menu,
   X,
   PanelLeftClose,
@@ -173,7 +182,11 @@ export const UniversalAppShell: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [notificationsOpen, setNotificationsOpen] = useState<boolean>(false);
   const [fieldSurface, setFieldSurface] = useState<
-    'CREW-WORKSPACE' | 'LOGISTICS-WORKSPACE' | 'WORKSHOP-WORKSPACE' | 'EMPLOYEE-SELF-SERVICE'
+    | 'CREW-WORKSPACE'
+    | 'RECEPTION-WORKSPACE'
+    | 'LOGISTICS-WORKSPACE'
+    | 'WORKSHOP-WORKSPACE'
+    | 'EMPLOYEE-SELF-SERVICE'
   >('CREW-WORKSPACE');
   const [route, setRoute] = useState<ShellRouteMode>(
     initialVerifyParams ? { kind: 'SURFACE', surface: 'PUBLIC-WEB' } : { kind: 'ROLE_HOME' }
@@ -189,8 +202,15 @@ export const UniversalAppShell: React.FC = () => {
   const [oidcAuthenticated, setOidcAuthenticated] = useState<boolean>(() => Boolean(getAccessToken()));
 
   const [tasks, setTasks] = useState<WorkflowTaskItem[]>(SYNTHETIC_TASKS);
+  const [budgetAlertsVersion, setBudgetAlertsVersion] = useState<number>(0);
   const [auditChain, setAuditChain] = useState<AuditChainEntry[]>(INITIAL_AUDIT_CHAIN);
   const [lastSyncIso, setLastSyncIso] = useState<string>(() => new Date().toISOString());
+
+  useEffect(() => {
+    return BudgetNotificationService.subscribe(() => {
+      setBudgetAlertsVersion((v) => v + 1);
+    });
+  }, []);
 
   // Persistent session draft auto-save map keyed by form ID (e.g. pageId or domain form)
   const [formDrafts, setFormDrafts] = useState<Record<string, Record<string, string>>>({});
@@ -277,10 +297,15 @@ export const UniversalAppShell: React.FC = () => {
 
   const currentWs = getRoleWorkspace(roleCode);
   const currentActorId = `USER-${roleCode}-01`;
-  const showErpSidebar = route.kind === 'ROLE_HOME' || route.kind === 'MODULE';
   const showClientSidebar = route.kind === 'SURFACE' && route.surface === 'CUSTOMER-PWA';
   const showEmployeeSidebar =
     route.kind === 'SURFACE' && route.surface === 'EMPLOYEE-SELF-SERVICE';
+  const showErpSidebar = !(
+    route.kind === 'SURFACE' &&
+    (route.surface === 'PUBLIC-WEB' ||
+      route.surface === 'CUSTOMER-PWA' ||
+      route.surface === 'EMPLOYEE-SELF-SERVICE')
+  );
   const showAnySidebar = showErpSidebar || showClientSidebar || showEmployeeSidebar;
 
   const scopedTasks = tasks.filter(
@@ -289,6 +314,12 @@ export const UniversalAppShell: React.FC = () => {
       (currentWs.scopeContract.includes('HQ') || roleCode === 'AUDITOR' || tk.branchId === branchId) &&
       (tk.status === 'OPEN' || tk.status === 'PENDING_APPROVAL' || tk.status === 'CLAIMED')
   );
+
+  // Reactive proactive departmental budget alerts (>= 90% utilization threshold)
+  const scopedBudgetAlerts: BudgetThresholdAlert[] =
+    budgetAlertsVersion >= 0 ? BudgetNotificationService.getAlertsForRole(roleCode) : [];
+  const unreadBudgetAlerts = scopedBudgetAlerts.filter((a) => !a.acknowledged);
+  const totalNotifCount = scopedTasks.length + unreadBudgetAlerts.length;
 
   const recordAudit = (entry: Omit<AuditChainEntry, 'seq' | 'digest' | 'timestampIso'>) => {
     setAuditChain((prev) => [
@@ -335,9 +366,12 @@ export const UniversalAppShell: React.FC = () => {
       setRoute({ kind: 'SURFACE', surface: 'CUSTOMER-PWA' });
     } else if (nextRole === 'CASHIER') {
       setRoute({ kind: 'SURFACE', surface: 'AGENCY-POS' });
-    } else if (nextRole === 'DRIVER' || nextRole === 'CONDUCTOR') {
+    } else if (nextRole === 'DRIVER' || nextRole === 'CONDUCTOR' || nextRole === 'HOSTESS') {
       setFieldSurface('CREW-WORKSPACE');
       setRoute({ kind: 'SURFACE', surface: 'CREW-WORKSPACE' });
+    } else if (nextRole === 'RECEPTIONIST') {
+      setFieldSurface('RECEPTION-WORKSPACE');
+      setRoute({ kind: 'SURFACE', surface: 'RECEPTION-WORKSPACE' });
     } else if (nextRole === 'MECHANIC' || nextRole === 'WORKSHOP_MANAGER') {
       setFieldSurface('WORKSHOP-WORKSPACE');
       setRoute({ kind: 'SURFACE', surface: 'WORKSHOP-WORKSPACE' });
@@ -419,7 +453,38 @@ export const UniversalAppShell: React.FC = () => {
         </div>
       )}
 
-      <div className="p-2.5 border-b border-[#245E9B]">
+      <div className="p-2.5 border-b border-[#245E9B] space-y-1">
+        {(() => {
+          const dutySurface: Exclude<AppSurfaceId, 'WEB-ERP'> | null =
+            roleCode === 'CASHIER'
+              ? 'AGENCY-POS'
+              : roleCode === 'DRIVER' || roleCode === 'CONDUCTOR' || roleCode === 'HOSTESS'
+                ? 'CREW-WORKSPACE'
+                : roleCode === 'RECEPTIONIST'
+                  ? 'RECEPTION-WORKSPACE'
+                  : roleCode === 'MECHANIC' || roleCode === 'WORKSHOP_MANAGER'
+                    ? 'WORKSHOP-WORKSPACE'
+                    : ['PARCEL_OFFICER', 'WAREHOUSE_OFFICER', 'DELIVERY_AGENT', 'CARGO_MANAGER'].includes(roleCode)
+                      ? 'LOGISTICS-WORKSPACE'
+                      : null;
+          return dutySurface ? (
+            <button
+              type="button"
+              onClick={() => {
+                setRoute({ kind: 'SURFACE', surface: dutySurface });
+                setMobileMenuOpen(false);
+              }}
+              className={`w-full min-h-[44px] flex items-center gap-3 px-3 rounded-[6px] text-sm font-semibold text-white ${
+                route.kind === 'SURFACE' && route.surface === dutySurface
+                  ? 'erp-sidebar-item-active'
+                  : 'erp-sidebar-item'
+              }`}
+            >
+              <Compass className="w-5 h-5 shrink-0 text-white" aria-hidden="true" />
+              {!sidebarCollapsed && <span className="truncate">Duty Workspace</span>}
+            </button>
+          ) : null;
+        })()}
         <button
           type="button"
           onClick={() => {
@@ -683,11 +748,17 @@ export const UniversalAppShell: React.FC = () => {
     roleCode === 'PRIVACY_OFFICER';
 
   const fieldTabs: {
-    id: 'CREW-WORKSPACE' | 'LOGISTICS-WORKSPACE' | 'WORKSHOP-WORKSPACE' | 'EMPLOYEE-SELF-SERVICE';
+    id:
+      | 'CREW-WORKSPACE'
+      | 'RECEPTION-WORKSPACE'
+      | 'LOGISTICS-WORKSPACE'
+      | 'WORKSHOP-WORKSPACE'
+      | 'EMPLOYEE-SELF-SERVICE';
     label: string;
     Icon: React.ComponentType<{ className?: string }>;
   }[] = [
-    { id: 'CREW-WORKSPACE', label: 'Crew Duty', Icon: Bus },
+    { id: 'CREW-WORKSPACE', label: 'Crew & Hostess Duty', Icon: Bus },
+    { id: 'RECEPTION-WORKSPACE', label: 'Reception & Front Desk', Icon: Headphones },
     { id: 'LOGISTICS-WORKSPACE', label: 'Parcel & Warehouse', Icon: Package },
     { id: 'WORKSHOP-WORKSPACE', label: 'Workshop & Garage', Icon: Wrench },
     { id: 'EMPLOYEE-SELF-SERVICE', label: 'My Profile & Leave', Icon: UserCheck },
@@ -804,9 +875,13 @@ export const UniversalAppShell: React.FC = () => {
         )}
 
         {route.kind === 'SURFACE' &&
-          ['CREW-WORKSPACE', 'LOGISTICS-WORKSPACE', 'WORKSHOP-WORKSPACE', 'EMPLOYEE-SELF-SERVICE'].includes(
-            route.surface
-          ) && (
+          [
+            'CREW-WORKSPACE',
+            'RECEPTION-WORKSPACE',
+            'LOGISTICS-WORKSPACE',
+            'WORKSHOP-WORKSPACE',
+            'EMPLOYEE-SELF-SERVICE',
+          ].includes(route.surface) && (
             <div className="space-y-1">
               <div className="px-2.5 text-xs font-bold text-[#D6DFE7] uppercase tracking-wide">
                 Field Modules
@@ -1013,7 +1088,12 @@ export const UniversalAppShell: React.FC = () => {
               )}
 
               {route.kind === 'SURFACE' &&
-                ['CREW-WORKSPACE', 'LOGISTICS-WORKSPACE', 'WORKSHOP-WORKSPACE'].includes(route.surface) && (
+                [
+                  'CREW-WORKSPACE',
+                  'RECEPTION-WORKSPACE',
+                  'LOGISTICS-WORKSPACE',
+                  'WORKSHOP-WORKSPACE',
+                ].includes(route.surface) && (
                   <span className="inline-flex items-center gap-1.5 font-bold text-[#172B3A] truncate">
                     <Compass className="w-4 h-4 text-[#17446B]" aria-hidden="true" />
                     <span>{currentWs.title}</span>
@@ -1029,7 +1109,7 @@ export const UniversalAppShell: React.FC = () => {
               onChange={(e) => handleRoleSwitch(e.target.value)}
               className="erp-input text-xs sm:text-sm font-semibold max-w-[120px] sm:max-w-[195px] px-2 sm:px-3"
             >
-              {SPEC_DATA.roleWorkspaces.map((rw) => (
+              {EXTENDED_ROLE_WORKSPACES.map((rw) => (
                 <option key={rw.role} value={rw.role}>
                   {rw.title}
                 </option>
@@ -1113,12 +1193,32 @@ export const UniversalAppShell: React.FC = () => {
                     onClick={() => setNotificationsOpen(!notificationsOpen)}
                     aria-label="Notifications inbox"
                     aria-expanded={notificationsOpen}
-                    className="min-h-[44px] px-3 flex items-center justify-center gap-1.5 border border-[#D6DFE7] rounded-[6px] bg-white hover:bg-[#EDF2F6]"
+                    className={`min-h-[44px] px-3 flex items-center justify-center gap-1.5 border rounded-[6px] ${
+                      unreadBudgetAlerts.length > 0
+                        ? 'border-[#C26D1F] bg-[#FFF8F1] hover:bg-[#FEF3E6]'
+                        : 'border-[#D6DFE7] bg-white hover:bg-[#EDF2F6]'
+                    }`}
                   >
-                    <Bell className="w-4 h-4" />
-                    {scopedTasks.length > 0 && (
-                      <span className="tabular-nums text-sm font-bold text-[#17446B]">
-                        {scopedTasks.length}
+                    <Bell
+                      className={`w-4 h-4 ${
+                        unreadBudgetAlerts.some((a) => a.severity === 'CRITICAL_100')
+                          ? 'text-[#A12222]'
+                          : unreadBudgetAlerts.length > 0
+                            ? 'text-[#C26D1F]'
+                            : ''
+                      }`}
+                    />
+                    {totalNotifCount > 0 && (
+                      <span
+                        className={`tabular-nums text-sm font-bold ${
+                          unreadBudgetAlerts.some((a) => a.severity === 'CRITICAL_100')
+                            ? 'text-[#A12222]'
+                            : unreadBudgetAlerts.length > 0
+                              ? 'text-[#C26D1F]'
+                              : 'text-[#17446B]'
+                        }`}
+                      >
+                        {totalNotifCount}
                       </span>
                     )}
                   </button>
@@ -1126,25 +1226,95 @@ export const UniversalAppShell: React.FC = () => {
                     <div
                       role="region"
                       aria-label={t(locale, 'notificationsTitle')}
-                      className="absolute right-0 mt-2 w-80 bg-white border border-[#D6DFE7] rounded-[8px] p-4 z-50 space-y-3"
+                      className="absolute right-0 mt-2 w-96 max-w-[92vw] bg-white border border-[#D6DFE7] rounded-[8px] p-4 z-50 space-y-3"
                     >
                       <div className="flex items-center justify-between border-b border-[#EDF2F6] pb-2">
                         <div className="text-sm font-bold text-[#172B3A]">
                           {t(locale, 'notificationsTitle')}
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => setNotificationsOpen(false)}
-                          aria-label="Close notifications"
-                          className="text-[#465A69] hover:text-[#172B3A]"
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
+                        <div className="flex items-center gap-2">
+                          {unreadBudgetAlerts.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => BudgetNotificationService.acknowledgeAll(roleCode)}
+                              className="text-[11px] font-semibold text-[#17446B] hover:underline"
+                            >
+                              Ack. Budget Alerts
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setNotificationsOpen(false)}
+                            aria-label="Close notifications"
+                            className="text-[#465A69] hover:text-[#172B3A]"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </div>
                       </div>
-                      {scopedTasks.length === 0 ? (
+
+                      {scopedBudgetAlerts.length > 0 && (
+                        <div className="space-y-2 border-b border-[#EDF2F6] pb-3">
+                          <div className="text-[11px] font-bold uppercase tracking-wide text-[#8A4609] flex items-center justify-between">
+                            <span>Proactive Budget Alerts (&ge; 90%)</span>
+                            <span className="tabular-nums">{unreadBudgetAlerts.length} active</span>
+                          </div>
+                          <ul className="space-y-1.5 max-h-52 overflow-y-auto">
+                            {scopedBudgetAlerts.map((al) => (
+                              <li
+                                key={al.id}
+                                className={`p-2.5 rounded-[6px] border text-xs space-y-1.5 ${
+                                  al.acknowledged
+                                    ? 'bg-[#F8FAFC] border-[#E2E8F0] opacity-75'
+                                    : al.severity === 'CRITICAL_100'
+                                      ? 'bg-[#FDF2F2] border-[#E5B8B8]'
+                                      : 'bg-[#FFF8F1] border-[#EBD1B5]'
+                                }`}
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setNotificationsOpen(false);
+                                      setRoute({ kind: 'MODULE', moduleId: 'M32', pageId: 'M32-BUDGET' });
+                                    }}
+                                    className="text-left flex items-start gap-2 flex-1 min-w-0"
+                                  >
+                                    <AlertTriangle
+                                      className={`w-4 h-4 shrink-0 mt-0.5 ${
+                                        al.severity === 'CRITICAL_100' ? 'text-[#A12222]' : 'text-[#C26D1F]'
+                                      }`}
+                                      aria-hidden="true"
+                                    />
+                                    <div className="min-w-0 space-y-0.5">
+                                      <div className="font-bold text-[#172B3A] leading-snug">
+                                        {al.department} ({al.utilizationPct}%)
+                                      </div>
+                                      <div className="text-[11px] text-[#465A69] tabular-nums">
+                                        {al.costCenter} · {formatXaf(al.spentXaf, locale)} / {formatXaf(al.allocatedXaf, locale)}
+                                      </div>
+                                    </div>
+                                  </button>
+                                  {!al.acknowledged && (
+                                    <button
+                                      type="button"
+                                      onClick={() => BudgetNotificationService.acknowledgeAlert(al.id, roleCode)}
+                                      className="shrink-0 px-2 py-0.5 text-[10px] font-semibold border border-[#D6DFE7] bg-white hover:bg-[#EDF2F6] text-[#172B3A] rounded-[4px]"
+                                    >
+                                      Ack
+                                    </button>
+                                  )}
+                                </div>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {scopedTasks.length === 0 && scopedBudgetAlerts.length === 0 ? (
                         <p className="text-sm text-[#465A69]">{t(locale, 'noNotifications')}</p>
-                      ) : (
-                        <ul className="space-y-2 max-h-64 overflow-y-auto">
+                      ) : scopedTasks.length > 0 ? (
+                        <ul className="space-y-2 max-h-56 overflow-y-auto">
                           {scopedTasks.map((tk) => (
                             <li key={tk.id}>
                               <button
@@ -1167,7 +1337,7 @@ export const UniversalAppShell: React.FC = () => {
                             </li>
                           ))}
                         </ul>
-                      )}
+                      ) : null}
                     </div>
                   )}
                 </div>
@@ -1331,9 +1501,13 @@ export const UniversalAppShell: React.FC = () => {
                 )}
 
               {route.kind === 'SURFACE' &&
-                ['CREW-WORKSPACE', 'LOGISTICS-WORKSPACE', 'WORKSHOP-WORKSPACE', 'EMPLOYEE-SELF-SERVICE'].includes(
-                  route.surface
-                ) && (
+                [
+                  'CREW-WORKSPACE',
+                  'RECEPTION-WORKSPACE',
+                  'LOGISTICS-WORKSPACE',
+                  'WORKSHOP-WORKSPACE',
+                  'EMPLOYEE-SELF-SERVICE',
+                ].includes(route.surface) && (
                   <div className="space-y-5">
                     {!(route.surface === 'EMPLOYEE-SELF-SERVICE' && roleCode === 'EMPLOYEE') && (
                       <div className="flex flex-wrap gap-2 no-print">
@@ -1362,12 +1536,14 @@ export const UniversalAppShell: React.FC = () => {
                       surface={
                         route.surface as
                           | 'CREW-WORKSPACE'
+                          | 'RECEPTION-WORKSPACE'
                           | 'LOGISTICS-WORKSPACE'
                           | 'WORKSHOP-WORKSPACE'
                           | 'EMPLOYEE-SELF-SERVICE'
                       }
                       locale={locale}
                       roleCode={roleCode}
+                      branchId={branchId}
                       isOffline={isOffline}
                       backendStatus={backendStatus}
                       formDrafts={formDrafts}

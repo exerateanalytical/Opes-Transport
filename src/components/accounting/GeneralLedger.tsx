@@ -421,7 +421,9 @@ export const GeneralLedger: React.FC<GeneralLedgerProps> = ({
                 dateFrom,
                 dateTo,
                 accountCode: selectedAccount,
+                ohadaClass: selectedClass,
                 journalCode: selectedJournalCode as JournalCode | 'ALL',
+                searchQuery,
                 includeUnposted: true,
                 periodLabel: `Du ${dateFrom} au ${dateTo}`,
                 filenamePrefix: `general-ledger-${dateFrom}-to-${dateTo}`,
@@ -429,7 +431,7 @@ export const GeneralLedger: React.FC<GeneralLedgerProps> = ({
               onDocumentGenerated?.(rec);
               setBanner({
                 tone: 'success',
-                text: `Grand Livre exporté en classeur Excel multi-onglets (.xlsx) : ${rec.docRef}.`,
+                text: `Grand Livre filtré (${filteredRows.length} lignes) exporté en classeur Excel (.xlsx) : ${rec.docRef}.`,
               });
             }}
             className="erp-btn-secondary min-h-[36px] px-3 text-xs inline-flex items-center gap-1.5"
@@ -444,21 +446,32 @@ export const GeneralLedger: React.FC<GeneralLedgerProps> = ({
                 dateFrom,
                 dateTo,
                 accountCode: selectedAccount,
+                ohadaClass: selectedClass,
                 journalCode: selectedJournalCode as JournalCode | 'ALL',
+                searchQuery,
                 includeUnposted: true,
                 periodLabel: `Du ${dateFrom} au ${dateTo}`,
-                filenamePrefix: `general-ledger-${dateFrom}-to-${dateTo}`,
+                filenamePrefix: `general-ledger-filtered-${dateFrom}-to-${dateTo}`,
               });
               onDocumentGenerated?.(rec);
+              onRecordAudit({
+                eventKey: `CSV-${Date.now().toString().slice(-5)}`,
+                actor: `${roleCode.toLowerCase()}.user`,
+                role: roleCode,
+                command: 'accounting.ledger.export-csv',
+                decision: 'ALLOW',
+                reason: `EXPORTED_${filteredRows.length}_ROWS_${dateFrom}_${dateTo}`,
+              });
               setBanner({
-                tone: 'info',
-                text: `Grand Livre exporté en CSV UTF-8 (${rec.docRef}) pour audit externe.`,
+                tone: 'success',
+                text: `Export CSV terminé : ${filteredRows.length} ligne(s) filtrée(s) téléchargée(s) (${rec.docRef}) pour analyse externe.`,
               });
             }}
-            className="erp-btn-secondary min-h-[36px] px-3 text-xs inline-flex items-center gap-1.5"
+            title="Exporter les données brutes de la vue filtrée actuelle au format CSV UTF-8"
+            className="erp-btn-primary min-h-[36px] px-3.5 text-xs inline-flex items-center gap-1.5"
           >
-            <FileDown className="w-3.5 h-3.5 text-[#17446B]" aria-hidden="true" />
-            <span>CSV</span>
+            <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Export CSV</span>
           </button>
           <button
             type="button"

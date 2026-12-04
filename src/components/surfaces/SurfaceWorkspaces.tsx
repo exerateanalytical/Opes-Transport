@@ -80,6 +80,18 @@ import {
   EmployeePortalWorkspace,
   EmployeePortalSection,
 } from './EmployeePortalWorkspace';
+import {
+  EnhancedCheckoutPanel,
+  CustomerLiveBookingsPanel,
+} from './BookingAndCheckoutUpgrade';
+import {
+  DriverDutyWorkspace,
+  HostessOnboardWorkspace,
+  ReceptionistFrontDeskWorkspace,
+  WorkshopSeparatedWorkspace,
+  LogisticsSeparatedWorkspace,
+  CashierPosControlStrip,
+} from './DedicatedRoleWorkspaces';
 
 export type AppSurfaceId =
   | 'WEB-ERP'
@@ -87,6 +99,7 @@ export type AppSurfaceId =
   | 'PUBLIC-WEB'
   | 'CUSTOMER-PWA'
   | 'CREW-WORKSPACE'
+  | 'RECEPTION-WORKSPACE'
   | 'LOGISTICS-WORKSPACE'
   | 'WORKSHOP-WORKSPACE'
   | 'EMPLOYEE-SELF-SERVICE';
@@ -801,6 +814,13 @@ export const AgencyPosSurface: React.FC<{
           </button>
         </div>
       )}
+
+      <CashierPosControlStrip
+        roleCode={roleCode}
+        branchId={branchId}
+        locale={locale}
+        onRecordAudit={onRecordAudit}
+      />
     </div>
   );
 };
@@ -1422,81 +1442,15 @@ export const PublicWebAndCustomerSurface: React.FC<{
           )}
         </div>
       ) : selectedRoute === '/account/bookings' ? (
-        <div className="erp-panel p-5 space-y-4 text-sm">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-lg font-bold text-[#172B3A] inline-flex items-center gap-2">
-              <Ticket className="w-5 h-5 text-[#17446B]" aria-hidden="true" />
-              <span>My Travel Bookings & Tickets</span>
-            </h2>
-            <button
-              type="button"
-              onClick={() => navigateSurfaceRoute('/account')}
-              className="erp-btn-primary text-xs inline-flex items-center gap-1.5"
-            >
-              <Bus className="w-4 h-4" aria-hidden="true" />
-              <span>Book New Trip</span>
-            </button>
-          </div>
-          <div className="overflow-x-auto border border-[#D6DFE7] rounded-[8px]">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-[#EDF2F6] text-[#465A69]">
-                <tr>
-                  <th className="p-3.5 font-semibold">PNR</th>
-                  <th className="p-3.5 font-semibold">Corridor</th>
-                  <th className="p-3.5 font-semibold">Departure</th>
-                  <th className="p-3.5 font-semibold">Seat</th>
-                  <th className="p-3.5 font-semibold text-right">Amount</th>
-                  <th className="p-3.5 font-semibold">Status</th>
-                  <th className="p-3.5 font-semibold">Digital Ticket</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#EDF2F6] bg-white">
-                <tr>
-                  <td className="p-3.5 tabular-nums font-bold">TRP-1042-CM</td>
-                  <td className="p-3.5">Yaoundé Mvan → Douala Akwa</td>
-                  <td className="p-3.5 tabular-nums">03 Dec 2026, 08:00</td>
-                  <td className="p-3.5 tabular-nums font-bold">05B</td>
-                  <td className="p-3.5 text-right tabular-nums">7 500 XAF</td>
-                  <td className="p-3.5"><StatusLabel tone="success" label="Confirmed" /></td>
-                  <td className="p-3.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTicketVerifyInput('TRP-1042-CM');
-                        navigateSurfaceRoute('/account/tickets/:id');
-                      }}
-                      className="erp-btn-secondary min-h-[38px] px-3 py-1 text-xs inline-flex items-center gap-1.5"
-                    >
-                      <QrCode className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Show QR Ticket</span>
-                    </button>
-                  </td>
-                </tr>
-                <tr>
-                  <td className="p-3.5 tabular-nums font-bold">POS-8821-CM</td>
-                  <td className="p-3.5">Douala Akwa → Yaoundé Mvan</td>
-                  <td className="p-3.5 tabular-nums">28 Nov 2026, 14:30</td>
-                  <td className="p-3.5 tabular-nums font-bold">02A</td>
-                  <td className="p-3.5 text-right tabular-nums">7 500 XAF</td>
-                  <td className="p-3.5"><StatusLabel tone="neutral" label="Completed" /></td>
-                  <td className="p-3.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTicketVerifyInput('POS-8821-CM');
-                        navigateSurfaceRoute('/account/tickets/:id');
-                      }}
-                      className="erp-btn-secondary min-h-[38px] px-3 py-1 text-xs inline-flex items-center gap-1.5"
-                    >
-                      <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Receipt</span>
-                    </button>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <CustomerLiveBookingsPanel
+          locale={locale}
+          onBookNew={() => navigateSurfaceRoute('/account')}
+          onShowQr={(ref) => {
+            setTicketVerifyInput(ref);
+            navigateSurfaceRoute('/account/tickets/:id');
+          }}
+          onOpenDocument={onOpenDocument}
+        />
       ) : selectedRoute === '/account/parcels' ? (
         <div className="erp-panel p-5 space-y-4 text-sm">
           <h2 className="text-lg font-bold text-[#172B3A] inline-flex items-center gap-2">
@@ -1647,23 +1601,17 @@ export const PublicWebAndCustomerSurface: React.FC<{
           </div>
         </div>
       ) : selectedRoute === '/checkout' || selectedRoute === '/payment/status/:reference' || selectedRoute === '/travel/:tripId/seats' ? (
-        <div className="erp-panel p-5 space-y-4 text-sm max-w-2xl">
-          <h2 className="text-lg font-bold text-[#172B3A]">Checkout & Mobile Money Payment</h2>
-          <p className="text-[#465A69]">
-            Select MTN MoMo or Orange Money to initiate mobile payment confirmation for seat{' '}
-            <strong className="tabular-nums">{bookingSeat}</strong> ({bookingPaxName || 'Guest Passenger'}).
-          </p>
-          <div className="flex flex-wrap gap-3">
-            <button type="button" onClick={() => void handleCheckoutTest('MTN MoMo')} className="erp-btn-primary inline-flex items-center gap-2">
-              <Smartphone className="w-4 h-4" aria-hidden="true" />
-              <span>Pay with MTN MoMo</span>
-            </button>
-            <button type="button" onClick={() => void handleCheckoutTest('Orange Money')} className="erp-btn-secondary inline-flex items-center gap-2">
-              <Smartphone className="w-4 h-4" aria-hidden="true" />
-              <span>Pay with Orange Money</span>
-            </button>
-          </div>
-        </div>
+        <EnhancedCheckoutPanel
+          tripId={bookingTripId}
+          initialSeat={bookingSeat}
+          initialPaxName={bookingPaxName}
+          initialPaxPhone={bookingPaxPhone}
+          channel={mode}
+          locale={locale}
+          onOpenDocument={onOpenDocument}
+          onNavigateRoute={navigateSurfaceRoute}
+          onRecordAudit={onRecordAudit}
+        />
       ) : selectedRoute === '/account/pass' ? (
         <div className="erp-panel p-5 space-y-3 text-sm max-w-xl">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2090,7 +2038,7 @@ export const PublicWebAndCustomerSurface: React.FC<{
 
       {mode === 'PUBLIC-WEB' && (
         <>
-          <footer className="bg-[#0B1C2E] text-white rounded-[8px] border border-[#1E3A56] overflow-hidden mt-6 sm:mt-8 no-print">
+          <footer className="bg-[#123653] text-white rounded-[8px] border border-[#245E9B] overflow-hidden mt-6 sm:mt-8 no-print">
             <div className="p-5 sm:p-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 text-sm">
               <div className="space-y-2.5">
                 <div className="text-base font-bold text-white flex items-center gap-2">
@@ -2219,7 +2167,7 @@ export const PublicWebAndCustomerSurface: React.FC<{
               </div>
             </div>
 
-            <div className="px-5 sm:px-8 py-4 border-t border-[#1E3A56] bg-[#081524] flex flex-wrap items-center justify-between gap-3 text-xs text-[#CBD5E1]">
+            <div className="px-5 sm:px-8 py-4 border-t border-[#245E9B] bg-[#0E2B44] flex flex-wrap items-center justify-between gap-3 text-xs text-[#CBD5E1]">
               <div>
                 © 2026 {letterhead?.agencyName || 'CamTransport Interurbain S.A.'} · All operational rights reserved.
               </div>
@@ -2341,9 +2289,15 @@ export const PublicWebAndCustomerSurface: React.FC<{
 };
 
 export const FieldRoleSurface: React.FC<{
-  surface: 'CREW-WORKSPACE' | 'LOGISTICS-WORKSPACE' | 'WORKSHOP-WORKSPACE' | 'EMPLOYEE-SELF-SERVICE';
+  surface:
+    | 'CREW-WORKSPACE'
+    | 'RECEPTION-WORKSPACE'
+    | 'LOGISTICS-WORKSPACE'
+    | 'WORKSHOP-WORKSPACE'
+    | 'EMPLOYEE-SELF-SERVICE';
   locale: LocaleCode;
   roleCode: string;
+  branchId?: string;
   isOffline?: boolean;
   backendStatus?: BackendConnectionStatus;
   formDrafts?: Record<string, Record<string, string>>;
@@ -2356,6 +2310,7 @@ export const FieldRoleSurface: React.FC<{
   surface,
   locale,
   roleCode,
+  branchId = 'BR-YAO-01',
   isOffline = false,
   backendStatus = 'UNAVAILABLE_IN_PREVIEW',
   formDrafts,
@@ -2383,27 +2338,20 @@ export const FieldRoleSurface: React.FC<{
     onSyncDraft: onSaveDraft,
   });
 
-  const logisticsForm = useAutoSaveForm({
-    formKey: 'FIELD_LOGISTICS_CUSTODY',
-    initialValues: {
-      waybillRef: 'WB-YAO-88412',
-      parcelStatus: 'IN_TRANSIT',
-    },
-    persistedValues: formDrafts?.FIELD_LOGISTICS_CUSTODY,
-    moduleId: 'M16',
-    roleCode,
-    isOffline,
-    backendStatus,
-    onSyncDraft: onSaveDraft,
-  });
-
   return (
     <div className="space-y-6">
       <div className="erp-panel p-5 flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold text-[#172B3A]">
-          {surface === 'CREW-WORKSPACE' && 'Driver & Conductor Duty'}
-          {surface === 'LOGISTICS-WORKSPACE' && 'Parcel Custody & Warehouse Scanner'}
-          {surface === 'WORKSHOP-WORKSPACE' && 'Workshop Job Cards'}
+          {surface === 'CREW-WORKSPACE' &&
+            (roleCode === 'DRIVER'
+              ? 'Driver Duty, Pre-Trip Inspection & Telemetry'
+              : 'Onboard Hostess & Conductor Cabin Service')}
+          {surface === 'RECEPTION-WORKSPACE' && 'Terminal Reception, VIP Check-In & Lost & Found'}
+          {surface === 'LOGISTICS-WORKSPACE' && 'Logistics, Warehouse Staging & COD Delivery Control'}
+          {surface === 'WORKSHOP-WORKSPACE' &&
+            (roleCode === 'WORKSHOP_MANAGER'
+              ? 'Workshop Manager Control & Safety Release'
+              : 'Mechanic Job Cards & Parts Requisition')}
           {surface === 'EMPLOYEE-SELF-SERVICE' && 'Employee Self-Service Portal'}
         </h1>
       </div>
@@ -2418,253 +2366,179 @@ export const FieldRoleSurface: React.FC<{
       )}
 
       {surface === 'CREW-WORKSPACE' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 text-sm">
-          <div className="erp-panel p-5 space-y-3">
-            <h2 className="text-base font-bold text-[#172B3A]">Assigned Departures</h2>
-            {SYNTHETIC_TRIPS.map((tr) => (
-              <div key={tr.id} className="erp-panel-muted p-4 flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <div className="font-bold text-[#172B3A]">{tr.tripCode} · {tr.originCity} → {tr.destCity}</div>
-                  <div className="text-[#465A69] tabular-nums text-xs">
-                    Coach {tr.vehiclePlate} · {tr.occupiedSeats.length}/{tr.totalSeats} boarded · {tr.safetyCleared ? 'Safety Cleared' : 'Safety Hold'}
+        <div className="space-y-6">
+          {roleCode === 'DRIVER' ? (
+            <DriverDutyWorkspace
+              roleCode={roleCode}
+              branchId={branchId}
+              locale={locale}
+              onRecordAudit={onRecordAudit}
+            />
+          ) : (
+            <HostessOnboardWorkspace
+              roleCode={roleCode}
+              branchId={branchId}
+              locale={locale}
+              onRecordAudit={onRecordAudit}
+            />
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 text-sm">
+            <div className="erp-panel p-5 space-y-3">
+              <h2 className="text-base font-bold text-[#172B3A]">Assigned Departures &amp; Gate Clearance</h2>
+              {SYNTHETIC_TRIPS.map((tr) => (
+                <div key={tr.id} className="erp-panel-muted p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="font-bold text-[#172B3A]">{tr.tripCode} · {tr.originCity} → {tr.destCity}</div>
+                    <div className="text-[#465A69] tabular-nums text-xs">
+                      Coach {tr.vehiclePlate} · {tr.occupiedSeats.length}/{tr.totalSeats} boarded · {tr.safetyCleared ? 'Safety Cleared' : 'Safety Hold'}
+                    </div>
                   </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    if (!tr.safetyCleared) {
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!tr.safetyCleared) {
+                        onRecordAudit({
+                          eventKey: `AUD-${Date.now().toString().slice(-5)}`,
+                          actor: roleCode.toLowerCase(),
+                          role: roleCode,
+                          command: 'dispatch.crew.depart',
+                          decision: 'DENY',
+                          reason: 'MISSING_INDEPENDENT_SAFETY_RELEASE',
+                        });
+                        setConfirmBanner({
+                          tone: 'danger',
+                          text: `Departure held for ${tr.vehiclePlate}: independent Safety Officer inspection required.`,
+                        });
+                        return;
+                      }
+                      if (backendStatus === 'JAVA_CONNECTED') {
+                        const res = await executeModuleCommandApi(
+                          'M07',
+                          'dispatch.m07-p01.dispatch-trip',
+                          { tripCode: tr.tripCode, boardedCount: tr.occupiedSeats.length },
+                          false
+                        );
+                        if (!res.ok) {
+                          setConfirmBanner({
+                            tone: 'danger',
+                            text: res.problem?.detail || 'Manifest confirmation rejected.',
+                          });
+                          return;
+                        }
+                      }
                       onRecordAudit({
                         eventKey: `AUD-${Date.now().toString().slice(-5)}`,
                         actor: roleCode.toLowerCase(),
                         role: roleCode,
-                        command: 'dispatch.crew.depart',
-                        decision: 'DENY',
-                        reason: 'MISSING_INDEPENDENT_SAFETY_RELEASE',
+                        command: 'boarding.crew.verify-manifest',
+                        decision: 'ALLOW',
+                        reason: `${tr.tripCode}_BOARDED`,
                       });
                       setConfirmBanner({
-                        tone: 'danger',
-                        text: `Departure held for ${tr.vehiclePlate}: independent Safety Officer inspection required.`,
+                        tone: 'success',
+                        text: `Boarding manifest confirmed for ${tr.tripCode} (${tr.occupiedSeats.length} passengers).`,
                       });
-                      return;
-                    }
-                    if (backendStatus === 'JAVA_CONNECTED') {
-                      const res = await executeModuleCommandApi(
-                        'M07',
-                        'dispatch.m07-p01.dispatch-trip',
-                        { tripCode: tr.tripCode, boardedCount: tr.occupiedSeats.length },
-                        false
-                      );
-                      if (!res.ok) {
-                        setConfirmBanner({
-                          tone: 'danger',
-                          text: res.problem?.detail || 'Manifest confirmation rejected.',
-                        });
-                        return;
+                    }}
+                    className={`${tr.safetyCleared ? 'erp-btn-primary' : 'erp-btn-danger'} inline-flex items-center gap-1.5`}
+                  >
+                    {tr.safetyCleared ? (
+                      <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                    ) : (
+                      <ShieldAlert className="w-4 h-4" aria-hidden="true" />
+                    )}
+                    <span>{tr.safetyCleared ? 'Confirm Manifest' : 'Safety Hold'}</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            <div className="erp-panel p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-bold text-[#172B3A]">Gate Boarding Scan</h2>
+                <AutoSaveStatusIndicator
+                  status={crewScanForm.autoSaveStatus}
+                  label={crewScanForm.autoSaveLabel}
+                />
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={crewScanForm.values.scanInput}
+                  onChange={(e) => crewScanForm.setField('scanInput', e.target.value)}
+                  className="erp-input flex-1 tabular-nums"
+                  aria-label="Scan boarding QR token"
+                />
+                <button
+                  type="button"
+                  disabled={crewScanForm.isSubmitting}
+                  onClick={() => {
+                    void crewScanForm.handleSubmit(async (vals) => {
+                      if (backendStatus === 'JAVA_CONNECTED') {
+                        const res = await executeModuleCommandApi(
+                          'M08',
+                          'ticketing.m08-p04.scan-ticket',
+                          { token: vals.scanInput },
+                          false
+                        );
+                        if (!res.ok) {
+                          setConfirmBanner({
+                            tone: 'danger',
+                            text: res.problem?.detail || 'Boarding scan rejected.',
+                          });
+                          return;
+                        }
                       }
-                    }
-                    onRecordAudit({
-                      eventKey: `AUD-${Date.now().toString().slice(-5)}`,
-                      actor: roleCode.toLowerCase(),
-                      role: roleCode,
-                      command: 'boarding.crew.verify-manifest',
-                      decision: 'ALLOW',
-                      reason: `${tr.tripCode}_BOARDED`,
-                    });
-                    setConfirmBanner({
-                      tone: 'success',
-                      text: `Boarding manifest confirmed for ${tr.tripCode} (${tr.occupiedSeats.length} passengers).`,
+                      onRecordAudit({
+                        eventKey: `AUD-${Date.now().toString().slice(-5)}`,
+                        actor: roleCode.toLowerCase(),
+                        role: roleCode,
+                        command: 'boarding.m08-p04.scan-ticket',
+                        decision: 'ALLOW',
+                        reason: `SCANNED_${vals.scanInput}`,
+                      });
+                      setConfirmBanner({
+                        tone: 'success',
+                        text: `Verified boarding scan for ${vals.scanInput} at ${formatDoualaDateTime(new Date().toISOString(), locale)}.`,
+                      });
                     });
                   }}
-                  className={`${tr.safetyCleared ? 'erp-btn-primary' : 'erp-btn-danger'} inline-flex items-center gap-1.5`}
+                  className="erp-btn-primary inline-flex items-center gap-1.5"
                 >
-                  {tr.safetyCleared ? (
-                    <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                  ) : (
-                    <ShieldAlert className="w-4 h-4" aria-hidden="true" />
-                  )}
-                  <span>{tr.safetyCleared ? 'Confirm Manifest' : 'Safety Hold'}</span>
+                  <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                  <span>Verify Scan</span>
                 </button>
               </div>
-            ))}
-          </div>
-
-          <div className="erp-panel p-5 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-base font-bold text-[#172B3A]">Gate Boarding Scan</h2>
-              <AutoSaveStatusIndicator
-                status={crewScanForm.autoSaveStatus}
-                label={crewScanForm.autoSaveLabel}
-              />
-            </div>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={crewScanForm.values.scanInput}
-                onChange={(e) => crewScanForm.setField('scanInput', e.target.value)}
-                className="erp-input flex-1 tabular-nums"
-                aria-label="Scan boarding QR token"
-              />
-              <button
-                type="button"
-                disabled={crewScanForm.isSubmitting}
-                onClick={() => {
-                  void crewScanForm.handleSubmit(async (vals) => {
-                    if (backendStatus === 'JAVA_CONNECTED') {
-                      const res = await executeModuleCommandApi(
-                        'M08',
-                        'ticketing.m08-p04.scan-ticket',
-                        { token: vals.scanInput },
-                        false
-                      );
-                      if (!res.ok) {
-                        setConfirmBanner({
-                          tone: 'danger',
-                          text: res.problem?.detail || 'Boarding scan rejected.',
-                        });
-                        return;
-                      }
-                    }
-                    onRecordAudit({
-                      eventKey: `AUD-${Date.now().toString().slice(-5)}`,
-                      actor: roleCode.toLowerCase(),
-                      role: roleCode,
-                      command: 'boarding.m08-p04.scan-ticket',
-                      decision: 'ALLOW',
-                      reason: `SCANNED_${vals.scanInput}`,
-                    });
-                    setConfirmBanner({
-                      tone: 'success',
-                      text: `Verified boarding scan for ${vals.scanInput} at ${formatDoualaDateTime(new Date().toISOString(), locale)}.`,
-                    });
-                  });
-                }}
-                className="erp-btn-primary inline-flex items-center gap-1.5"
-              >
-                <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                <span>Verify Scan</span>
-              </button>
             </div>
           </div>
         </div>
+      )}
+
+      {surface === 'RECEPTION-WORKSPACE' && (
+        <ReceptionistFrontDeskWorkspace
+          roleCode={roleCode}
+          branchId={branchId}
+          locale={locale}
+          onRecordAudit={onRecordAudit}
+        />
       )}
 
       {surface === 'LOGISTICS-WORKSPACE' && (
-        <div className="erp-panel p-5 space-y-4 text-sm max-w-2xl">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-base font-bold text-[#172B3A]">Parcel Custody Handshake</h2>
-            <AutoSaveStatusIndicator
-              status={logisticsForm.autoSaveStatus}
-              label={logisticsForm.autoSaveLabel}
-            />
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label htmlFor="log-waybill" className="block font-semibold mb-1">Waybill Reference</label>
-              <input
-                id="log-waybill"
-                type="text"
-                value={logisticsForm.values.waybillRef}
-                onChange={(e) => logisticsForm.setField('waybillRef', e.target.value)}
-                className="erp-input w-full tabular-nums"
-              />
-            </div>
-            <div>
-              <label htmlFor="log-status" className="block font-semibold mb-1">New Custody Status</label>
-              <select
-                id="log-status"
-                value={logisticsForm.values.parcelStatus}
-                onChange={(e) => logisticsForm.setField('parcelStatus', e.target.value)}
-                className="erp-input w-full"
-              >
-                <option value="WAREHOUSE_STAGED">Staged in Warehouse</option>
-                <option value="IN_TRANSIT">In Transit</option>
-                <option value="READY_FOR_PICKUP">Ready for Pickup</option>
-                <option value="DELIVERED">Delivered</option>
-              </select>
-            </div>
-          </div>
-          <button
-            type="button"
-            disabled={logisticsForm.isSubmitting}
-            onClick={() => {
-              void logisticsForm.handleSubmit(async (vals) => {
-                if (backendStatus === 'JAVA_CONNECTED') {
-                  const res = await transitionParcelCustodyApi(vals.waybillRef, vals.parcelStatus, false);
-                  if (!res.ok) {
-                    setConfirmBanner({
-                      tone: 'danger',
-                      text: res.problem?.detail || 'Custody update rejected.',
-                    });
-                    return;
-                  }
-                }
-                onRecordAudit({
-                  eventKey: `AUD-${Date.now().toString().slice(-5)}`,
-                  actor: roleCode.toLowerCase(),
-                  role: roleCode,
-                  command: 'parcels.m16-p03.scan-transfer',
-                  decision: 'ALLOW',
-                  reason: `${vals.waybillRef}_TO_${vals.parcelStatus}`,
-                });
-                setConfirmBanner({
-                  tone: 'success',
-                  text: `Waybill ${vals.waybillRef} updated to ${vals.parcelStatus.replace(/_/g, ' ')}.`,
-                });
-              });
-            }}
-            className="erp-btn-primary inline-flex items-center gap-2"
-          >
-            <Package className="w-4 h-4" aria-hidden="true" />
-            <span>Update Parcel Status</span>
-          </button>
-        </div>
+        <LogisticsSeparatedWorkspace
+          roleCode={roleCode}
+          branchId={branchId}
+          locale={locale}
+          onRecordAudit={onRecordAudit}
+        />
       )}
 
       {surface === 'WORKSHOP-WORKSPACE' && (
-        <div className="erp-panel p-5 space-y-4 text-sm max-w-2xl">
-          <h2 className="text-base font-bold text-[#172B3A]">
-            Work Order {SYNTHETIC_WORK_ORDERS[0].id} · Coach {SYNTHETIC_WORK_ORDERS[0].vehiclePlate}
-          </h2>
-          <p className="text-[#465A69]">
-            {SYNTHETIC_WORK_ORDERS[0].summary}. Once completed, submit to a Safety Officer for independent roadworthiness clearance.
-          </p>
-          <button
-            type="button"
-            onClick={async () => {
-              if (backendStatus === 'JAVA_CONNECTED') {
-                const res = await executeModuleCommandApi(
-                  'M24',
-                  'maintenance.m24-p02.submit-for-release',
-                  { workOrderId: SYNTHETIC_WORK_ORDERS[0].id },
-                  false
-                );
-                if (!res.ok) {
-                  setConfirmBanner({
-                    tone: 'danger',
-                    text: res.problem?.detail || 'Work order submission rejected.',
-                  });
-                  return;
-                }
-              }
-              onRecordAudit({
-                eventKey: `AUD-${Date.now().toString().slice(-5)}`,
-                actor: roleCode.toLowerCase(),
-                role: roleCode,
-                command: 'maintenance.wo.submit-for-release',
-                decision: 'ALLOW',
-                reason: `${SYNTHETIC_WORK_ORDERS[0].id}_HANDOFF`,
-              });
-              setConfirmBanner({
-                tone: 'success',
-                text: 'Work order submitted to Safety Officer for roadworthiness sign-off.',
-              });
-            }}
-            className="erp-btn-primary inline-flex items-center gap-2"
-          >
-            <Wrench className="w-4 h-4" aria-hidden="true" />
-            <span>Submit for Safety Release</span>
-          </button>
-        </div>
+        <WorkshopSeparatedWorkspace
+          roleCode={roleCode}
+          branchId={branchId}
+          locale={locale}
+          onRecordAudit={onRecordAudit}
+        />
       )}
 
       {surface === 'EMPLOYEE-SELF-SERVICE' && (

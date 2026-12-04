@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -29,7 +29,16 @@ import {
   generateBrandedPdf,
 } from '../../services/accounting/DocumentGenerator';
 import {
+  BUDGET_ALERT_WARNING_THRESHOLD_PCT,
+  BudgetBaselineLine,
+  BudgetNotificationService,
+  BudgetThresholdAlert,
+} from '../../services/accounting/BudgetNotificationService';
+import { ErpUnifiedStore, useErpStore } from '../../store/ErpUnifiedStore';
+import {
+  AlertTriangle,
   ArrowLeftRight,
+  BellRing,
   CheckCircle2,
   Edit3,
   FileDown,
@@ -41,21 +50,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 
-export interface BudgetAllocationLine {
-  id: string;
-  fiscalYear: number;
-  department: string;
-  costCenter: string;
-  accountCodes: string[];
-  description: string;
-  q1Xaf: number;
-  q2Xaf: number;
-  q3Xaf: number;
-  q4Xaf: number;
-  ownerRole: string;
-  /** Baseline YTD spend prior to live current-period GL journals so annual variance is realistic */
-  priorYtdActualXaf: number;
-}
+export type BudgetAllocationLine = BudgetBaselineLine;
 
 export interface BudgetPlannerProps {
   accounts: SyscohadaGlAccount[];
@@ -69,107 +64,6 @@ export interface BudgetPlannerProps {
   onDocumentGenerated?: (rec: GeneratedDocumentRecord) => void;
 }
 
-const INITIAL_BUDGET_ALLOCATIONS: BudgetAllocationLine[] = [
-  {
-    id: 'BUD-001',
-    fiscalYear: 2026,
-    department: 'Opérations Flotte & Carburant',
-    costCenter: 'CC-FLEET-OPS',
-    accountCodes: ['604200', '641200'],
-    description: 'Gasoil flotte autocars, lubrifiants, péages routiers & licences MINTRANS',
-    q1Xaf: 24000000,
-    q2Xaf: 25500000,
-    q3Xaf: 27000000,
-    q4Xaf: 26500000,
-    ownerRole: 'FLEET_MANAGER',
-    priorYtdActualXaf: 84200000,
-  },
-  {
-    id: 'BUD-002',
-    fiscalYear: 2026,
-    department: 'Ressources Humaines & Équipages',
-    costCenter: 'CC-HR-PAYROLL',
-    accountCodes: ['661100', '664100'],
-    description: 'Salaires bruts chauffeurs, guichetiers, primes & cotisations CNPS (11.2%)',
-    q1Xaf: 22500000,
-    q2Xaf: 23000000,
-    q3Xaf: 23500000,
-    q4Xaf: 24000000,
-    ownerRole: 'HR_MANAGER',
-    priorYtdActualXaf: 81400000,
-  },
-  {
-    id: 'BUD-003',
-    fiscalYear: 2026,
-    department: 'Maintenance & Atelier Technique',
-    costCenter: 'CC-WORKSHOP',
-    accountCodes: ['624100'],
-    description: 'Pièces détachées, pneumatiques, freinage & révisions préventives',
-    q1Xaf: 9500000,
-    q2Xaf: 10000000,
-    q3Xaf: 10500000,
-    q4Xaf: 11000000,
-    ownerRole: 'MAINTENANCE_LEAD',
-    priorYtdActualXaf: 31800000,
-  },
-  {
-    id: 'BUD-004',
-    fiscalYear: 2026,
-    department: 'Gares, Agences & Baux',
-    costCenter: 'CC-TERMINALS',
-    accountCodes: ['622200'],
-    description: 'Loyers commerciaux gares Yaoundé Mvan, Douala Akwa, Bafoussam & Kribi',
-    q1Xaf: 5400000,
-    q2Xaf: 5400000,
-    q3Xaf: 5400000,
-    q4Xaf: 5400000,
-    ownerRole: 'BRANCH_MANAGER',
-    priorYtdActualXaf: 17600000,
-  },
-  {
-    id: 'BUD-005',
-    fiscalYear: 2026,
-    department: 'IT, Télématique & Cloud ERP',
-    costCenter: 'CC-IT-OPS',
-    accountCodes: ['628100'],
-    description: 'Abonnements GPS flotte, fibre Orange Business, cloud ERP & billetterie QR',
-    q1Xaf: 2200000,
-    q2Xaf: 2200000,
-    q3Xaf: 2300000,
-    q4Xaf: 2300000,
-    ownerRole: 'SYSTEM_ADMIN',
-    priorYtdActualXaf: 7150000,
-  },
-  {
-    id: 'BUD-006',
-    fiscalYear: 2026,
-    department: 'Trésorerie, Assurances & Frais Financiers',
-    costCenter: 'CC-TREASURY',
-    accountCodes: ['625100', '631800', '671200', '676000'],
-    description: 'Primes assurances flotte CIMA, commissions Mobile Money, intérêts bancaires & change',
-    q1Xaf: 5500000,
-    q2Xaf: 5500000,
-    q3Xaf: 5800000,
-    q4Xaf: 6200000,
-    ownerRole: 'FINANCE_MANAGER',
-    priorYtdActualXaf: 18400000,
-  },
-  {
-    id: 'BUD-007',
-    fiscalYear: 2026,
-    department: 'Investissements & CapEx Flotte',
-    costCenter: 'CC-CAPEX',
-    accountCodes: ['213100', '231300', '244100', '245100'],
-    description: 'Acquisitions équipements gares, serveurs edge & renouvellement matériel',
-    q1Xaf: 6000000,
-    q2Xaf: 8000000,
-    q3Xaf: 8000000,
-    q4Xaf: 10000000,
-    ownerRole: 'HQ_EXEC',
-    priorYtdActualXaf: 19500000,
-  },
-];
-
 export const BudgetPlanner: React.FC<BudgetPlannerProps> = ({
   accounts,
   journals,
@@ -181,8 +75,17 @@ export const BudgetPlanner: React.FC<BudgetPlannerProps> = ({
   onRecordAudit,
   onDocumentGenerated,
 }) => {
+  const unifiedStore = useErpStore();
   const [fiscalYear, setFiscalYear] = useState<number>(2026);
-  const [allocations, setAllocations] = useState<BudgetAllocationLine[]>(INITIAL_BUDGET_ALLOCATIONS);
+  const allocations = unifiedStore.budgetAllocations;
+  const setAllocations = (next: React.SetStateAction<BudgetAllocationLine[]>) =>
+    ErpUnifiedStore.update(
+      (p) => ({
+        ...p,
+        budgetAllocations: typeof next === 'function' ? next(p.budgetAllocations) : next,
+      }),
+      true
+    );
   const [departmentFilter, setDepartmentFilter] = useState<string>('ALL');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState<{ q1: string; q2: string; q3: string; q4: string }>({
@@ -249,7 +152,11 @@ export const BudgetPlanner: React.FC<BudgetPlannerProps> = ({
         const availableAfterPendingXaf = annualBudgetXaf - totalActualXaf - glPendingSpendXaf;
         const executionPct = annualBudgetXaf > 0 ? Math.round((totalActualXaf / annualBudgetXaf) * 1000) / 10 : 0;
         const status: 'ON_TRACK' | 'WATCH' | 'OVER_BUDGET' =
-          totalActualXaf > annualBudgetXaf ? 'OVER_BUDGET' : executionPct >= 88 ? 'WATCH' : 'ON_TRACK';
+          totalActualXaf > annualBudgetXaf
+            ? 'OVER_BUDGET'
+            : executionPct >= BUDGET_ALERT_WARNING_THRESHOLD_PCT
+              ? 'WATCH'
+              : 'ON_TRACK';
 
         return {
           ...alloc,
@@ -264,6 +171,36 @@ export const BudgetPlanner: React.FC<BudgetPlannerProps> = ({
         };
       });
   }, [allocations, journals, fiscalYear]);
+
+  const [thresholdAlerts, setThresholdAlerts] = useState<BudgetThresholdAlert[]>(() =>
+    BudgetNotificationService.getAlerts()
+  );
+
+  // Proactively evaluate departmental spending against 90% / 100% limits and sync with notification shell
+  useEffect(() => {
+    const syncAlerts = () => setThresholdAlerts([...BudgetNotificationService.getAlerts()]);
+    const unsub = BudgetNotificationService.subscribe(syncAlerts);
+    BudgetNotificationService.evaluateAllocations(
+      enrichedAllocations.map((a) => ({
+        allocationId: a.id,
+        fiscalYear: a.fiscalYear,
+        department: a.department,
+        costCenter: a.costCenter,
+        ownerRole: a.ownerRole,
+        allocatedXaf: a.annualBudgetXaf,
+        spentXaf: a.totalActualXaf,
+        pendingXaf: a.glPendingSpendXaf,
+      })),
+      BUDGET_ALERT_WARNING_THRESHOLD_PCT
+    );
+    syncAlerts();
+    return unsub;
+  }, [enrichedAllocations]);
+
+  const unreadThresholdAlerts = useMemo(
+    () => thresholdAlerts.filter((a) => !a.acknowledged),
+    [thresholdAlerts]
+  );
 
   const filteredAllocations = useMemo(() => {
     if (departmentFilter === 'ALL') return enrichedAllocations;
@@ -473,6 +410,83 @@ export const BudgetPlanner: React.FC<BudgetPlannerProps> = ({
   return (
     <div className="space-y-5">
       {banner && <FeedbackBanner tone={banner.tone} text={banner.text} onDismiss={() => setBanner(null)} />}
+
+      {/* Proactive >= 90% Budget Threshold Alerts synced with Top-Bar Notification Shell */}
+      {thresholdAlerts.length > 0 && (
+        <div
+          role="region"
+          aria-label="Alertes proactives de seuil budgétaire 90%"
+          className="border border-[#C26D1F] bg-[#FFF8F1] rounded-[8px] p-4 space-y-2.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F2D3B3] pb-2">
+            <div className="flex items-center gap-2 text-xs font-bold text-[#8A4609]">
+              <BellRing className="w-4 h-4 text-[#C26D1F] shrink-0" aria-hidden="true" />
+              <span>
+                Alertes Proactives Budgétaires (Seuil &ge; {BUDGET_ALERT_WARNING_THRESHOLD_PCT}%) — {thresholdAlerts.length} département(s) sous surveillance ({unreadThresholdAlerts.length} non lue(s))
+              </span>
+            </div>
+            {unreadThresholdAlerts.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  BudgetNotificationService.acknowledgeAll(roleCode);
+                  setBanner({
+                    tone: 'info',
+                    text: 'Toutes les alertes de seuil budgétaire (>= 90%) ont été acquittées dans la barre de notifications.',
+                  });
+                }}
+                className="px-2.5 py-1 text-[11px] font-semibold border border-[#C26D1F] bg-white hover:bg-[#FEF3E6] text-[#8A4609] rounded-[5px]"
+              >
+                Tout acquitter
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {thresholdAlerts.map((al) => (
+              <div
+                key={al.id}
+                className={`p-3 rounded-[6px] border text-xs flex items-start justify-between gap-3 ${
+                  al.severity === 'CRITICAL_100'
+                    ? 'bg-[#FDF2F2] border-[#E5B8B8]'
+                    : 'bg-white border-[#EBD1B5]'
+                }`}
+              >
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <AlertTriangle
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        al.severity === 'CRITICAL_100' ? 'text-[#A12222]' : 'text-[#C26D1F]'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span className="font-bold text-[#172B3A]">
+                      {al.department} ({al.costCenter})
+                    </span>
+                    <StatusLabel
+                      tone={al.severity === 'CRITICAL_100' ? 'danger' : 'warning'}
+                      label={`${al.utilizationPct}% UTILISÉ`}
+                    />
+                  </div>
+                  <div className="text-[11px] text-[#465A69] tabular-nums">
+                    Réel {formatXaf(al.spentXaf, locale)} / Budget {formatXaf(al.allocatedXaf, locale)} · Disponible {formatXaf(al.remainingXaf, locale)}
+                  </div>
+                </div>
+                {!al.acknowledged ? (
+                  <button
+                    type="button"
+                    onClick={() => BudgetNotificationService.acknowledgeAlert(al.id, roleCode)}
+                    className="shrink-0 px-2 py-1 text-[11px] font-semibold border border-[#D6DFE7] bg-[#F6F8FA] hover:bg-[#EDF2F6] text-[#172B3A] rounded-[4px]"
+                  >
+                    Acquitter
+                  </button>
+                ) : (
+                  <span className="shrink-0 text-[10px] font-semibold text-[#176448]">Acquittée</span>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Header Control Bar */}
       <div className="erp-panel p-4 flex flex-wrap items-center justify-between gap-3">

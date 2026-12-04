@@ -664,61 +664,145 @@ export const BankReconciliation: React.FC<BankReconciliationProps> = ({
     });
   };
 
-  // Real File Upload Import (.csv or .xlsx bank statement)
+  // Real File Upload Import (.csv, .xlsx, .ofx, .qfx, .mt940, .sta, .xml CAMT.053)
   const handleFileImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const arrayBuf = await file.arrayBuffer();
-      const workbook = XLSX.read(arrayBuf, { type: 'array' });
-      const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
-      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(firstSheet, { defval: '' });
-
+      const ext = file.name.toLowerCase().split('.').pop() || '';
       const imported: ImportedBankLine[] = [];
       const batchId = `IMP-${Date.now().toString().slice(-5)}`;
 
-      rows.forEach((row, idx) => {
-        const keys = Object.keys(row);
-        const findVal = (patterns: RegExp[]) => {
-          const matchKey = keys.find((k) => patterns.some((p) => p.test(k)));
-          return matchKey ? row[matchKey] : '';
-        };
-
-        const rawDate = String(findVal([/date/i, /jour/i]) || '2026-12-04').slice(0, 10);
-        const ref = String(findVal([/ref/i, /piece/i, /num/i]) || `STMT-${idx + 1}`).trim();
-        const desc = String(findVal([/desc/i, /libel/i, /memo/i, /detail/i]) || 'Opération relevé importé').trim();
-        const rawCurr = String(findVal([/curr/i, /devise/i]) || 'XAF').trim().toUpperCase() as SupportedCurrencyCode;
-        const curr: SupportedCurrencyCode = fxSnapshot.quotes[rawCurr] ? rawCurr : 'XAF';
-
-        let amt = Number(String(findVal([/amount/i, /montant/i, /net/i]) || '').replace(/[^\d.-]/g, ''));
-        if (!Number.isFinite(amt) || amt === 0) {
-          const creditVal = Number(String(findVal([/credit/i, /inflow/i, /entree/i]) || '0').replace(/[^\d.-]/g, '')) || 0;
-          const debitVal = Number(String(findVal([/debit/i, /outflow/i, /sortie/i]) || '0').replace(/[^\d.-]/g, '')) || 0;
-          amt = creditVal - debitVal;
-        }
-        if (!Number.isFinite(amt) || amt === 0) return;
-
-        const rate = CurrencyService.getRateToXaf(curr);
-        const amountXaf = CurrencyService.convertToBaseXaf(amt, curr, rate);
-
-        imported.push({
-          id: `BST-${Date.now()}-${idx}`,
-          bankAccountCode: selectedBankCode,
-          date: /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : '2026-12-04',
-          reference: ref,
-          description: desc,
-          currency: curr,
-          foreignAmount: amt,
-          exchangeRateToXaf: rate,
-          amountXaf,
-          importBatch: batchId,
+      if (ext === 'ofx' || ext === 'qfx') {
+        const text = await file.text();
+        const txBlocks = text.match(/<STMTTRN>[\s\S]*?<\/STMTTRN>/gi) || [];
+        txBlocks.forEach((blk, idx) => {
+          const getTag = (tag: string) => {
+            const m = blk.match(new RegExp(`<${tag}>([^<\\r\\n]+)`, 'i'));
+            return m ? m[1].trim() : '';
+          };
+          const rawDt = getTag('DTPOSTED').slice(0, 8);
+          const date = /^\d{8}$/.test(rawDt) ? `${rawDt.slice(0, 4)}-${rawDt.slice(4, 6)}-${rawDt.slice(6, 8)}` : '2026-12-04';
+          const amt = Number(getTag('TRNAMT').replace(/[^\d.-]/g, ''));
+          if (!Number.isFinite(amt) || amt === 0) return;
+          const ref = getTag('FITID') || `OFX-${idx + 1}`;
+          const desc = [getTag('NAME'), getTag('MEMO')].filter(Boolean).join(' — ') || 'OFX Transaction';
+          const rate = CurrencyService.getRateToXaf('XAF');
+          imported.push({
+            id: `BST-${Date.now()}-${idx}`,
+            bankAccountCode: selectedBankCode,
+            date,
+            reference: ref,
+            description: desc,
+            currency: 'XAF',
+            foreignAmount: amt,
+            exchangeRateToXaf: rate,
+            amountXaf: Math.round(amt),
+            importBatch: `${batchId}-OFX`,
+          });
         });
-      });
+      } else if (ext === 'mt940' || ext === 'sta') {
+        const text = await file.text();
+        const matches = text.matchAll(/:61:(\d{6})\d{0,4}([CD])([0-9,]+)([A-Z0-9]+)([^\r\n]*)(?:\r?\n:86:([^\r\n]+))?/g);
+        let idx = 0;
+        for (const m of matches) {
+          const yymmdd = m[1];
+          const date = `20${yymmdd.slice(0, 2)}-${yymmdd.slice(2, 4)}-${yymmdd.slice(4, 6)}`;
+          const sign = m[2] === 'D' ? -1 : 1;
+          const amt = sign * Number(m[3].replace(',', '.'));
+          if (!Number.isFinite(amt) || amt === 0) continue;
+          imported.push({
+            id: `BST-${Date.now()}-${idx++}`,
+            bankAccountCode: selectedBankCode,
+            date,
+            reference: (m[4] || `MT940-${idx}`).trim(),
+            description: (m[6] || m[5] || 'SWIFT MT940 Entry').trim(),
+            currency: 'XAF',
+            foreignAmount: amt,
+            exchangeRateToXaf: 1,
+            amountXaf: Math.round(amt),
+            importBatch: `${batchId}-MT940`,
+          });
+        }
+      } else if (ext === 'xml') {
+        const text = await file.text();
+        const parser = new DOMParser();
+        const doc = parser.parseFromString(text, 'text/xml');
+        const entries = Array.from(doc.querySelectorAll('Ntry'));
+        entries.forEach((ntry, idx) => {
+          const amtEl = ntry.querySelector('Amt');
+          const rawAmt = Number(amtEl?.textContent || '0');
+          const cdtDbt = ntry.querySelector('CdtDbtInd')?.textContent?.trim() || 'CRDT';
+          const amt = cdtDbt === 'DBIT' ? -Math.abs(rawAmt) : Math.abs(rawAmt);
+          if (!Number.isFinite(amt) || amt === 0) return;
+          const currRaw = (amtEl?.getAttribute('Ccy') || 'XAF').toUpperCase() as SupportedCurrencyCode;
+          const curr: SupportedCurrencyCode = fxSnapshot.quotes[currRaw] ? currRaw : 'XAF';
+          const rate = CurrencyService.getRateToXaf(curr);
+          const date = (ntry.querySelector('BookgDt Dt')?.textContent || '2026-12-04').slice(0, 10);
+          const ref = ntry.querySelector('AcctSvcrRef')?.textContent?.trim() || `CAMT-${idx + 1}`;
+          const desc = ntry.querySelector('AddtlNtryInf')?.textContent?.trim() || 'ISO 20022 CAMT.053 Entry';
+          imported.push({
+            id: `BST-${Date.now()}-${idx}`,
+            bankAccountCode: selectedBankCode,
+            date,
+            reference: ref,
+            description: desc,
+            currency: curr,
+            foreignAmount: amt,
+            exchangeRateToXaf: rate,
+            amountXaf: CurrencyService.convertToBaseXaf(amt, curr, rate),
+            importBatch: `${batchId}-CAMT053`,
+          });
+        });
+      } else {
+        const arrayBuf = await file.arrayBuffer();
+        const workbook = XLSX.read(arrayBuf, { type: 'array' });
+        const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+        const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(firstSheet, { defval: '' });
+
+        rows.forEach((row, idx) => {
+          const keys = Object.keys(row);
+          const findVal = (patterns: RegExp[]) => {
+            const matchKey = keys.find((k) => patterns.some((p) => p.test(k)));
+            return matchKey ? row[matchKey] : '';
+          };
+
+          const rawDate = String(findVal([/date/i, /jour/i]) || '2026-12-04').slice(0, 10);
+          const ref = String(findVal([/ref/i, /piece/i, /num/i]) || `STMT-${idx + 1}`).trim();
+          const desc = String(findVal([/desc/i, /libel/i, /memo/i, /detail/i]) || 'Opération relevé importé').trim();
+          const rawCurr = String(findVal([/curr/i, /devise/i]) || 'XAF').trim().toUpperCase() as SupportedCurrencyCode;
+          const curr: SupportedCurrencyCode = fxSnapshot.quotes[rawCurr] ? rawCurr : 'XAF';
+
+          let amt = Number(String(findVal([/amount/i, /montant/i, /net/i]) || '').replace(/[^\d.-]/g, ''));
+          if (!Number.isFinite(amt) || amt === 0) {
+            const creditVal = Number(String(findVal([/credit/i, /inflow/i, /entree/i]) || '0').replace(/[^\d.-]/g, '')) || 0;
+            const debitVal = Number(String(findVal([/debit/i, /outflow/i, /sortie/i]) || '0').replace(/[^\d.-]/g, '')) || 0;
+            amt = creditVal - debitVal;
+          }
+          if (!Number.isFinite(amt) || amt === 0) return;
+
+          const rate = CurrencyService.getRateToXaf(curr);
+          const amountXaf = CurrencyService.convertToBaseXaf(amt, curr, rate);
+
+          imported.push({
+            id: `BST-${Date.now()}-${idx}`,
+            bankAccountCode: selectedBankCode,
+            date: /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : '2026-12-04',
+            reference: ref,
+            description: desc,
+            currency: curr,
+            foreignAmount: amt,
+            exchangeRateToXaf: rate,
+            amountXaf,
+            importBatch: batchId,
+          });
+        });
+      }
 
       if (imported.length === 0) {
         setBanner({
           tone: 'warning',
-          text: 'Aucune transaction valide détectée. Colonnes attendues : Date, Reference, Description, Amount (ou Debit/Credit), Currency.',
+          text: 'Aucune transaction valide détectée. Formats pris en charge : CSV, Excel (.xlsx), OFX/QFX, SWIFT MT940 (.mt940/.sta) et ISO 20022 CAMT.053 (.xml).',
         });
       } else {
         setBankLines((prev) => [...imported, ...prev]);
@@ -732,13 +816,13 @@ export const BankReconciliation: React.FC<BankReconciliationProps> = ({
         });
         setBanner({
           tone: 'success',
-          text: `${imported.length} ligne(s) de relevé importée(s) depuis "${file.name}" sur le compte ${selectedBankCode}. Cliquez sur "Auto-Match" pour rapprocher.`,
+          text: `${imported.length} ligne(s) importée(s) depuis "${file.name}" (${ext.toUpperCase()}) sur le compte ${selectedBankCode}.`,
         });
       }
     } catch {
       setBanner({
         tone: 'danger',
-        text: 'Impossible de lire le fichier relevé. Veuillez importer un fichier CSV ou Excel (.xlsx) valide.',
+        text: 'Impossible de lire le fichier relevé. Importez un fichier CSV, Excel (.xlsx), OFX, MT940 ou CAMT.053 (.xml) valide.',
       });
     } finally {
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -1115,10 +1199,10 @@ export const BankReconciliation: React.FC<BankReconciliationProps> = ({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".csv,.xlsx,.xls"
+                accept=".csv,.xlsx,.xls,.ofx,.qfx,.mt940,.sta,.xml"
                 onChange={(e) => void handleFileImport(e)}
                 className="hidden"
-                aria-label="Importer relevé bancaire CSV ou Excel"
+                aria-label="Importer relevé bancaire CSV, Excel, OFX, MT940 ou CAMT.053"
               />
               <button
                 type="button"
@@ -1126,7 +1210,7 @@ export const BankReconciliation: React.FC<BankReconciliationProps> = ({
                 className="erp-btn-secondary min-h-[38px] px-3 text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 <Upload className="w-3.5 h-3.5 text-[#17446B]" aria-hidden="true" />
-                <span>Importer Relevé (.csv / .xlsx)</span>
+                <span>Importer (CSV / XLSX / OFX / MT940 / CAMT)</span>
               </button>
               <button
                 type="button"

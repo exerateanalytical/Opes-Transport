@@ -69,6 +69,8 @@ import {
   BudgetVarianceControlPanel,
 } from '../accounting/FinanceOpsSuites';
 import { FinancialDashboard } from '../accounting/FinancialDashboard';
+import { HrCnpsSuite } from '../hr/HrCnpsSuite';
+import { ErpUnifiedStore } from '../../store/ErpUnifiedStore';
 import {
   InteractiveDonutCircleChart,
   RadialKpiCircleGrid,
@@ -2295,94 +2297,19 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
       );
     }
 
-    // 14. HR, Attendance & Payroll (M29, M30, M31)
+    // 14. Unified CNPS Cameroon HR, Attendance & Payroll Suite (M29, M30, M31)
     if (['M29', 'M30', 'M31'].includes(mod.id)) {
       return (
-        <div className="space-y-4">
-          <div className="erp-panel p-4 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 className="text-base font-bold text-[#172B3A]">Human Resources, Attendance & Payroll Registry</h3>
-              <p className="text-xs text-[#465A69]">Click any staff member for 360° profile (shifts, qualifications, work history, contract & payslip).</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setActivePopup('ADD_EMPLOYEE')}
-              className="erp-btn-primary inline-flex items-center gap-2"
-            >
-              <UserPlus className="w-4 h-4" aria-hidden="true" />
-              <span>Add Employee</span>
-            </button>
-          </div>
-
-          <div className="overflow-x-auto border border-[#D6DFE7] rounded-[8px] bg-white">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-[#EDF2F6] text-[#465A69]">
-                <tr>
-                  <th className="p-3.5 font-semibold">Employee ID</th>
-                  <th className="p-3.5 font-semibold">Full Name</th>
-                  <th className="p-3.5 font-semibold">Position</th>
-                  <th className="p-3.5 font-semibold">Branch</th>
-                  <th className="p-3.5 font-semibold">CNPS Rate</th>
-                  <th className="p-3.5 font-semibold text-right">Base Salary</th>
-                  <th className="p-3.5 font-semibold">Status</th>
-                  <th className="p-3.5 font-semibold">360° & Docs</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#EDF2F6]">
-                {employeesList.map((emp) => (
-                  <tr key={emp.code} className="hover:bg-[#F6F8FA]">
-                    <td className="p-3.5 tabular-nums font-bold">{emp.code}</td>
-                    <td className="p-3.5 font-medium">{emp.fullName.replace(' (DEMO)', '')}</td>
-                    <td className="p-3.5">{emp.roleTitle}</td>
-                    <td className="p-3.5 tabular-nums">{emp.branchId}</td>
-                    <td className="p-3.5 tabular-nums">{emp.cnpsRatePct}%</td>
-                    <td className="p-3.5 text-right tabular-nums font-semibold">
-                      {canSeeRestrictedSalary(roleCode) ? (
-                        formatXaf(emp.baseSalaryXaf, locale)
-                      ) : (
-                        <span className="text-[#7A4600]">{t(locale, 'redactedField')}</span>
-                      )}
-                    </td>
-                    <td className="p-3.5">
-                      <StatusLabel tone={emp.status === 'ACTIVE' ? 'success' : 'warning'} label={emp.status.replace(/_/g, ' ')} />
-                    </td>
-                    <td className="p-3.5 flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setEntity360Target({ kind: 'EMPLOYEE', employee: emp })}
-                        className="erp-btn-secondary min-h-[38px] px-3 py-1.5 text-xs inline-flex items-center gap-1.5"
-                      >
-                        <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>360° Profile</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onOpenDocument({
-                            kind: mod.id === 'M31' ? 'PAYSLIP' : 'EMPLOYMENT_CONTRACT',
-                            docRef: mod.id === 'M31' ? `PAY-${emp.code}-202611` : `CTR-${emp.code}-2026`,
-                            recipientTitle: emp.fullName.replace(' (DEMO)', ''),
-                            recipientSubtitle: `${emp.roleTitle} · ${emp.branchId}`,
-                            subjectLine: mod.id === 'M31' ? 'Monthly Certified Payslip — Nov 2026' : 'Employment Contract (CDI)',
-                            issueDate: '2026-11-30',
-                            validUntilOrPeriod: mod.id === 'M31' ? 'November 2026' : 'Permanent CDI',
-                            lineItems: [
-                              { description: 'Monthly Base Salary', qty: 1, unitPriceXaf: emp.baseSalaryXaf, totalXaf: emp.baseSalaryXaf },
-                            ],
-                          })
-                        }
-                        className="erp-btn-secondary min-h-[38px] px-3 py-1.5 text-xs inline-flex items-center gap-1.5"
-                      >
-                        <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>{mod.id === 'M31' ? 'Payslip' : 'Contract'}</span>
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <HrCnpsSuite
+          initialSection={mod.id === 'M30' ? 'ATTENDANCE' : mod.id === 'M31' ? 'PAYROLL' : 'HR'}
+          roleCode={roleCode}
+          branchId={branchId}
+          locale={locale}
+          letterhead={letterhead}
+          onOpenDocument={onOpenDocument}
+          onInspectEmployee={(emp) => setEntity360Target({ kind: 'EMPLOYEE', employee: emp })}
+          onRecordAudit={onRecordAudit}
+        />
       );
     }
 
@@ -2465,38 +2392,71 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
                   return;
                 }
                 setBlindCountSubmitted(true);
+                const counted = Math.max(0, Math.round(Number(vals.countedCash || 0)));
+                const today = new Date().toISOString().slice(0, 10);
+                if (counted > 0) {
+                  ErpUnifiedStore.postJournal({
+                    id: `JRN-CSH-${Date.now()}`,
+                    journalNo: `CA-${today.slice(0, 4)}-${Date.now().toString().slice(-4)}`,
+                    journalCode: 'CA',
+                    postingDate: today,
+                    periodCode: today.slice(0, 7),
+                    branchId,
+                    sourceModule: 'M33-CASH',
+                    sourceDocRef: `SHIFT-${branchId}-${today}`,
+                    description: `Versement caisse agence ${branchId} vers banque (Contrôle aveugle M33)`,
+                    status: 'POSTED',
+                    makerName: roleCode,
+                    approverName: 'BRANCH-CASH-SYNC',
+                    hashDigest: `CSH${Date.now().toString(16)}`,
+                    lines: [
+                      { id: `CL-${Date.now()}-1`, accountCode: '521100', label: `Remise fonds agence ${branchId}`, debitXaf: counted, creditXaf: 0, costCenter: 'CC-TERMINALS', branchId },
+                      { id: `CL-${Date.now()}-2`, accountCode: '571100', label: `Clôture tiroir caisse ${branchId}`, debitXaf: 0, creditXaf: counted, costCenter: 'CC-TERMINALS', branchId },
+                    ],
+                  });
+                }
                 void executeCommand('cash.m33-p03.submit-count', 'Submit Shift Cash Count');
               });
             }}
             className="erp-btn-primary inline-flex items-center gap-2"
           >
             <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-            <span>Submit Cash Count</span>
+            <span>Submit Cash Count &amp; Sync GL</span>
           </button>
         </div>
       );
     }
 
-    // 17a. Fixed Assets & Straight-Line Depreciation Register (M37)
+    // 17a. Unified Fixed Assets, Components & SYSCOHADA Register (M37 → Live M32 FIXED_ASSETS)
     if (mod.id === 'M37') {
       return (
-        <FixedAssetsDepreciationPanel
-          locale={locale}
+        <SyscohadaAccountingSuite
+          activePageId="M32-FIXED_ASSETS"
           roleCode={roleCode}
+          branchId={branchId}
+          locale={locale}
+          isOffline={isOffline}
+          backendStatus={backendStatus}
+          letterhead={letterhead}
+          auditChain={auditChain}
           onOpenDocument={onOpenDocument}
           onRecordAudit={onRecordAudit}
         />
       );
     }
 
-    // 17b. Treasury & Bank Reconciliation (M34)
+    // 17b. Unified Treasury, Bank Reconciliation (OFX/MT940) & FX Desk (M34 → Live M32 BANK_RECON)
     if (mod.id === 'M34') {
       return (
-        <TreasuryBankReconciliationPanel
-          locale={locale}
+        <SyscohadaAccountingSuite
+          activePageId="M32-BANK_RECON"
           roleCode={roleCode}
           branchId={branchId}
+          locale={locale}
+          isOffline={isOffline}
+          backendStatus={backendStatus}
           letterhead={letterhead}
+          auditChain={auditChain}
           onOpenDocument={onOpenDocument}
           onRecordAudit={onRecordAudit}
         />
@@ -2517,14 +2477,18 @@ export const ModulePageRenderer: React.FC<ModulePageRendererProps> = ({
       );
     }
 
-    // 17d. Budgets, Variance Control & Reallocations (M36)
+    // 17d. Unified Annual Budget Planner & Proactive 90% Alerts (M36 → Live M32 BUDGET)
     if (mod.id === 'M36') {
       return (
-        <BudgetVarianceControlPanel
-          locale={locale}
+        <SyscohadaAccountingSuite
+          activePageId="M32-BUDGET"
           roleCode={roleCode}
           branchId={branchId}
+          locale={locale}
+          isOffline={isOffline}
+          backendStatus={backendStatus}
           letterhead={letterhead}
+          auditChain={auditChain}
           onOpenDocument={onOpenDocument}
           onRecordAudit={onRecordAudit}
         />

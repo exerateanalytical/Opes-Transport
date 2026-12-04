@@ -55,6 +55,8 @@ import {
   TransactionApproval,
   classifyApprovalRequirement,
 } from './TransactionApproval';
+import { AccountingOperationsPack } from './AccountingOperationsPack';
+import { ErpUnifiedStore, useErpStore } from '../../store/ErpUnifiedStore';
 import {
   GeneratedDocumentRecord,
   buildCompleteLiassePdfDocument,
@@ -103,6 +105,7 @@ type AccountingTab =
   | 'STATEMENTS'
   | 'ANALYTICAL'
   | 'JOURNALS'
+  | 'OPERATIONS'
   | 'APPROVALS'
   | 'BUDGET'
   | 'RECURRING'
@@ -143,6 +146,14 @@ function pageIdToTab(pageId?: string): AccountingTab {
       return 'CLOSE_TAX';
     case 'M32-P05':
       return 'STATEMENTS';
+    case 'M32-BUDGET':
+      return 'BUDGET';
+    case 'M32-BANK_RECON':
+      return 'BANK_RECON';
+    case 'M32-FIXED_ASSETS':
+      return 'FIXED_ASSETS';
+    case 'M32-OPERATIONS':
+      return 'OPERATIONS';
     default:
       return 'ANALYTICS';
   }
@@ -187,17 +198,34 @@ export const SyscohadaAccountingSuite: React.FC<SyscohadaAccountingSuiteProps> =
     }
   }, [activePageId]);
 
-  // Live stateful SYSCOHADA books
-  const [accounts, setAccounts] = useState<SyscohadaGlAccount[]>(INITIAL_SYSCOHADA_ACCOUNTS);
-  const [journals, setJournals] = useState<SyscohadaJournalEntry[]>(INITIAL_SYSCOHADA_JOURNALS);
-  const [subledgers, setSubledgers] = useState<SubledgerItemRecord[]>(INITIAL_SUBLEDGER_ITEMS);
-  const [fixedAssets, setFixedAssets] = useState<FixedAssetRecord[]>(INITIAL_FIXED_ASSETS);
-  const [periods, setPeriods] = useState<FiscalPeriodRecord[]>(INITIAL_FISCAL_PERIODS);
-  const [periodSnapshots, setPeriodSnapshots] = useState<ImmutablePeriodSnapshot[]>(() =>
-    buildInitialSeedSnapshots(INITIAL_FISCAL_PERIODS, INITIAL_SYSCOHADA_ACCOUNTS, INITIAL_SYSCOHADA_JOURNALS)
-  );
-  const [highValueThresholdXaf, setHighValueThresholdXaf] = useState<number>(5000000);
-  const [approvalRecords, setApprovalRecords] = useState<Record<string, DualFactorSignatureRecord>>({});
+  // Live persistent SYSCOHADA books synchronized via ErpUnifiedStore (never resets across routes)
+  const unified = useErpStore();
+  const accounts = unified.accounts;
+  const journals = unified.journals;
+  const subledgers = unified.subledgers;
+  const fixedAssets = unified.fixedAssets;
+  const periods = unified.periods;
+  const periodSnapshots = unified.periodSnapshots;
+  const highValueThresholdXaf = unified.highValueThresholdXaf;
+  const approvalRecords = unified.approvalRecords;
+
+  const setAccounts = (next: React.SetStateAction<SyscohadaGlAccount[]>) =>
+    ErpUnifiedStore.update((p) => ({ ...p, accounts: typeof next === 'function' ? next(p.accounts) : next }));
+  const setJournals = (next: React.SetStateAction<SyscohadaJournalEntry[]>) =>
+    ErpUnifiedStore.update((p) => ({ ...p, journals: typeof next === 'function' ? next(p.journals) : next }), true);
+  const setSubledgers = (next: React.SetStateAction<SubledgerItemRecord[]>) =>
+    ErpUnifiedStore.update((p) => ({ ...p, subledgers: typeof next === 'function' ? next(p.subledgers) : next }));
+  const setFixedAssets = (next: React.SetStateAction<FixedAssetRecord[]>) =>
+    ErpUnifiedStore.update((p) => ({ ...p, fixedAssets: typeof next === 'function' ? next(p.fixedAssets) : next }));
+  const setPeriods = (next: React.SetStateAction<FiscalPeriodRecord[]>) =>
+    ErpUnifiedStore.update((p) => ({ ...p, periods: typeof next === 'function' ? next(p.periods) : next }));
+  const setPeriodSnapshots = (next: React.SetStateAction<ImmutablePeriodSnapshot[]>) =>
+    ErpUnifiedStore.update((p) => ({ ...p, periodSnapshots: typeof next === 'function' ? next(p.periodSnapshots) : next }));
+  const setHighValueThresholdXaf = (next: React.SetStateAction<number>) =>
+    ErpUnifiedStore.update((p) => ({ ...p, highValueThresholdXaf: typeof next === 'function' ? next(p.highValueThresholdXaf) : next }));
+  const setApprovalRecords = (next: React.SetStateAction<Record<string, DualFactorSignatureRecord>>) =>
+    ErpUnifiedStore.update((p) => ({ ...p, approvalRecords: typeof next === 'function' ? next(p.approvalRecords) : next }));
+
   const [generatedDocs, setGeneratedDocs] = useState<GeneratedDocumentRecord[]>([]);
   const [banner, setBanner] = useState<{ tone: 'success' | 'warning' | 'danger' | 'info'; text: string } | null>(null);
 
@@ -1258,24 +1286,55 @@ export const SyscohadaAccountingSuite: React.FC<SyscohadaAccountingSuiteProps> =
 
   const pendingApprovalCount = journals.filter((j) => j.status === 'PENDING_APPROVAL' || j.status === 'DRAFT').length;
 
-  const tabs: { id: AccountingTab; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
-    { id: 'ANALYTICS', label: 'Financial Analytics (Recharts)', Icon: BarChart3 },
-    { id: 'JOURNALS', label: 'General Ledger (Grand Livre)', Icon: BookOpen },
-    { id: 'APPROVALS', label: `Validations 2FA (${pendingApprovalCount})`, Icon: KeyRound },
-    { id: 'BUDGET', label: 'Budget Annuel & Écarts', Icon: PieChart },
-    { id: 'RECURRING', label: 'Écritures Récurrentes', Icon: Repeat },
-    { id: 'FIXED_ASSETS', label: 'Immobilisations & Amort.', Icon: Building2 },
-    { id: 'STATEMENTS', label: 'États SYSCOHADA & Notes', Icon: Scale },
-    { id: 'ANALYTICAL', label: 'Analytique (Agences/Axes)', Icon: TrendingUp },
-    { id: 'COA', label: 'Plan Comptable (1–8)', Icon: FileText },
-    { id: 'SUBLEDGERS', label: 'Tiers AR/AP & Âgé', Icon: Users },
-    { id: 'BANK_RECON', label: 'Rapprochement Bancaire & FX', Icon: ArrowLeftRight },
-    { id: 'TAX_RECON', label: 'Tax Reconciliation (TVA/IS)', Icon: Landmark },
-    { id: 'CLOSE_TAX', label: 'Clôture Périodes', Icon: Lock },
-    { id: 'PROJECTIONS', label: 'Projections 12M', Icon: TrendingUp },
-    { id: 'DOC_GENERATOR', label: 'Générateur PDF / XLSX / CSV', Icon: FileCheck2 },
-    { id: 'AUDIT', label: 'Audit Trail (Auto)', Icon: ShieldCheck },
+  const tabGroups: {
+    groupId: string;
+    groupLabel: string;
+    items: { id: AccountingTab; label: string; Icon: React.ComponentType<{ className?: string }> }[];
+  }[] = [
+    {
+      groupId: 'REPORTING',
+      groupLabel: '1. Pilotage & États Financiers',
+      items: [
+        { id: 'ANALYTICS', label: 'Analytics & Prévisions', Icon: BarChart3 },
+        { id: 'STATEMENTS', label: 'Bilan, CdR, TFT & Notes', Icon: Scale },
+        { id: 'ANALYTICAL', label: 'Analytique (Agences/Axes)', Icon: TrendingUp },
+        { id: 'PROJECTIONS', label: 'Projections 12M', Icon: TrendingUp },
+      ],
+    },
+    {
+      groupId: 'LEDGER_OPS',
+      groupLabel: '2. Grand Livre, Facturation & Stocks',
+      items: [
+        { id: 'JOURNALS', label: 'Grand Livre & Clôture', Icon: BookOpen },
+        { id: 'OPERATIONS', label: 'Factures AR · AP 3-Way · Stocks · DSF', Icon: FileCheck2 },
+        { id: 'APPROVALS', label: `Validations 2FA (${pendingApprovalCount})`, Icon: KeyRound },
+        { id: 'RECURRING', label: 'Écritures Récurrentes', Icon: Repeat },
+        { id: 'COA', label: 'Plan Comptable (1–8)', Icon: FileText },
+      ],
+    },
+    {
+      groupId: 'TREASURY_TAX',
+      groupLabel: '3. Trésorerie, Fiscalité & Budget',
+      items: [
+        { id: 'BANK_RECON', label: 'Banque (OFX/MT940) & FX', Icon: ArrowLeftRight },
+        { id: 'BUDGET', label: 'Budget & Alertes 90%', Icon: PieChart },
+        { id: 'TAX_RECON', label: 'Fiscalité (TVA / IS / CNPS)', Icon: Landmark },
+        { id: 'SUBLEDGERS', label: 'Balance Âgée AR/AP', Icon: Users },
+      ],
+    },
+    {
+      groupId: 'ASSETS_AUDIT',
+      groupLabel: '4. Immobilisations, Audit & Liasse',
+      items: [
+        { id: 'FIXED_ASSETS', label: 'Immobilisations & Composants', Icon: Building2 },
+        { id: 'CLOSE_TAX', label: 'Calendrier Clôture', Icon: Lock },
+        { id: 'DOC_GENERATOR', label: 'Centre PDF / XLSX / CSV', Icon: FileCheck2 },
+        { id: 'AUDIT', label: 'Audit Trail (Auto)', Icon: ShieldCheck },
+      ],
+    },
   ];
+  const activeGroup =
+    tabGroups.find((g) => g.items.some((i) => i.id === activeTab)) || tabGroups[0];
 
   const analyticalBranches = [
     { code: 'YAO-MVA', name: 'Yaoundé Mvan Hub', rev2026: 14600000, rev2025: 12900000, fuelMaint: 5120000, staffOps: 4480000 },
@@ -1418,33 +1477,67 @@ export const SyscohadaAccountingSuite: React.FC<SyscohadaAccountingSuiteProps> =
         <FeedbackBanner tone={banner.tone} text={banner.text} onDismiss={() => setBanner(null)} />
       )}
 
-      {/* Segmented Accounting Workbench Tabs */}
-      <div
-        role="tablist"
-        aria-label="SYSCOHADA Accounting Sections"
-        className="flex flex-wrap gap-1.5 bg-[#EDF2F6] p-1.5 rounded-[8px] border border-[#D6DFE7]"
-      >
-        {tabs.map(({ id, label, Icon }) => {
-          const active = activeTab === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setActiveTab(id)}
-              className={`min-h-[40px] px-3 py-1.5 rounded-[6px] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
-                active
-                  ? 'bg-[#17446B] text-white'
-                  : 'bg-transparent text-[#172B3A] hover:bg-white'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>{label}</span>
-            </button>
-          );
-        })}
+      {/* Clean 2-Tier Grouped Accounting Navigation (Eliminates 16-tab cramping, hidden on print) */}
+      <div className="erp-panel p-2 space-y-2 no-print">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-1.5">
+          {tabGroups.map((grp) => {
+            const isActiveGroup = grp.groupId === activeGroup.groupId;
+            return (
+              <button
+                key={grp.groupId}
+                type="button"
+                onClick={() => setActiveTab(grp.items[0].id)}
+                className={`min-h-[36px] px-3 py-1.5 rounded-[6px] text-xs font-bold text-left truncate border transition-colors ${
+                  isActiveGroup
+                    ? 'bg-[#17446B] text-white border-[#17446B]'
+                    : 'bg-[#F6F8FA] text-[#172B3A] border-[#D6DFE7] hover:bg-[#EDF2F6]'
+                }`}
+              >
+                {grp.groupLabel}
+              </button>
+            );
+          })}
+        </div>
+        <div
+          role="tablist"
+          aria-label="SYSCOHADA Accounting Sections"
+          className="flex flex-wrap gap-1.5 bg-[#EDF2F6] p-1 rounded-[6px]"
+        >
+          {activeGroup.items.map(({ id, label, Icon }) => {
+            const active = activeTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setActiveTab(id)}
+                className={`min-h-[36px] px-3 py-1 rounded-[5px] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                  active
+                    ? 'bg-white text-[#17446B] border border-[#17446B]'
+                    : 'bg-transparent text-[#172B3A] hover:bg-white/80'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
+
+      {/* EXTENDED ACCOUNTING OPERATIONS (AR INVOICING, AP 3-WAY MATCH, CMP/FIFO STOCKS & YEAR-END DSF) */}
+      {activeTab === 'OPERATIONS' && (
+        <AccountingOperationsPack
+          statements={statements}
+          roleCode={roleCode}
+          branchId={branchId}
+          locale={locale}
+          letterhead={letterhead}
+          onOpenDocument={onOpenDocument}
+          onRecordAudit={onRecordAudit}
+        />
+      )}
 
       {/* 1. RECHARTS FINANCIAL ANALYTICS DASHBOARD, CHARTS & CIRCLES */}
       {activeTab === 'ANALYTICS' && (

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { ErpUnifiedStore } from '../../store/ErpUnifiedStore';
 import {
   SYNTHETIC_EMPLOYEES,
   EMPLOYEE_360_MAP,
@@ -1159,13 +1160,32 @@ export const EmployeePortalWorkspace: React.FC<{
                       return;
                     }
                   }
-                  const newId = `LV-2026-0${50 + leaveRequests.length}`;
+                  const daysCount = Number(vals.leaveDays) || 1;
+                  const endDt = new Date(
+                    new Date(vals.startDate || '2026-12-15').getTime() + daysCount * 86400000
+                  )
+                    .toISOString()
+                    .slice(0, 10);
+                  const created = ErpUnifiedStore.submitLeaveRequest({
+                    empCode: baseEmployee.code,
+                    empName: baseEmployee.fullName.replace(' (DEMO)', ''),
+                    department: 'Exploitation & Services',
+                    leaveType: vals.leaveType.toLowerCase().includes('sick')
+                      ? 'SICK'
+                      : vals.leaveType.toLowerCase().includes('family')
+                        ? 'EXCEPTIONAL'
+                        : 'ANNUAL',
+                    startDate: vals.startDate || '2026-12-15',
+                    endDate: endDt,
+                    days: daysCount,
+                    reason: vals.reason || `Handover: ${vals.handoverColleague}`,
+                  });
                   setLeaveRequests((prev) => [
                     {
-                      id: newId,
+                      id: created.id,
                       type: vals.leaveType,
                       startDate: vals.startDate,
-                      days: Number(vals.leaveDays) || 1,
+                      days: daysCount,
                       handover: vals.handoverColleague,
                       status: 'PENDING_HR_APPROVAL',
                     },
@@ -1181,7 +1201,7 @@ export const EmployeePortalWorkspace: React.FC<{
                   });
                   setBanner({
                     tone: 'success',
-                    text: `Submitted ${vals.leaveDays}-day ${vals.leaveType} request (${newId}) to HR Manager.`,
+                    text: `Submitted ${vals.leaveDays}-day ${vals.leaveType} request (${created.id}) — now live in HR Manager Leave Inbox.`,
                   });
                 });
               }}

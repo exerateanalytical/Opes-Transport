@@ -22,6 +22,7 @@ import {
   exportDocumentPayloadToXlsx,
   generateBrandedPdf,
 } from '../../services/accounting/DocumentGenerator';
+import { AssetLifecycleAdvancedPanel } from './AssetLifecycleAdvancedPanel';
 import {
   Building2,
   Calculator,
@@ -1194,6 +1195,21 @@ export const FixedAssetRegister: React.FC<FixedAssetRegisterProps> = ({
             )}
           </div>
         </div>
+      )}
+
+      {/* Enterprise Asset Lifecycle: Components, 812/822 Disposal, 105 Revaluation, 29x Impairment, QR Audit, Transfers & M25 TCO */}
+      {selectedAsset && (
+        <AssetLifecycleAdvancedPanel
+          asset={selectedAsset}
+          roleCode={roleCode}
+          branchId={branchId}
+          locale={locale}
+          onAddJournal={onAddJournal}
+          onUpdateAsset={(updated) =>
+            onUpdateAssets(assets.map((a) => (a.id === updated.id ? updated : a)))
+          }
+          onRecordAudit={onRecordAudit}
+        />
       )}
 
       {/* Posted Depreciation Runs History */}

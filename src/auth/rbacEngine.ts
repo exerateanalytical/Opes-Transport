@@ -1,6 +1,6 @@
 import { SPEC_DATA } from '../data/generatedSpec';
 
-export type RoleCode = (typeof SPEC_DATA.roleWorkspaces)[number]['role'];
+export type RoleCode = (typeof SPEC_DATA.roleWorkspaces)[number]['role'] | 'HOSTESS' | 'RECEPTIONIST';
 
 export interface PolicyEvaluationResult {
   allowed: boolean;
@@ -16,10 +16,33 @@ export interface PolicyEvaluationResult {
   requiresMakerChecker: boolean;
 }
 
+const conductorTemplate =
+  SPEC_DATA.roleWorkspaces.find((r) => r.role === 'CONDUCTOR') || SPEC_DATA.roleWorkspaces[0];
+const cashierTemplate =
+  SPEC_DATA.roleWorkspaces.find((r) => r.role === 'CASHIER') || SPEC_DATA.roleWorkspaces[0];
+
+export const EXTENDED_ROLE_WORKSPACES = [
+  ...SPEC_DATA.roleWorkspaces,
+  {
+    ...conductorTemplate,
+    role: 'HOSTESS' as const,
+    title: 'Onboard Hostess & VIP Cabin Service',
+    scopeContract: 'ASSIGNED_TRIPS',
+    landingSurface: 'CREW-WORKSPACE',
+  },
+  {
+    ...cashierTemplate,
+    role: 'RECEPTIONIST' as const,
+    title: 'Terminal Reception & Front Desk',
+    scopeContract: 'ASSIGNED_BRANCH',
+    landingSurface: 'RECEPTION-WORKSPACE',
+  },
+];
+
 export function getRoleWorkspace(role: string) {
   return (
-    SPEC_DATA.roleWorkspaces.find((r) => r.role === role) ||
-    SPEC_DATA.roleWorkspaces[0]
+    EXTENDED_ROLE_WORKSPACES.find((r) => r.role === role) ||
+    EXTENDED_ROLE_WORKSPACES[0]
   );
 }
 

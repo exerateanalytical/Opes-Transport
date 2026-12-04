@@ -38,9 +38,16 @@ html, body {
   background-color: var(--bg);
   color: var(--ink);
   font-family: var(--font-sans);
-  font-size: 18px;
+  font-size: 16px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+}
+
+.erp-sticky-col {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background-color: inherit;
 }
 
 /* Focus outline strictly 2px solid, never glow */
@@ -429,6 +436,49 @@ html, body {
     font-size: 12px;
     background: #FFFFFF !important;
     color: #0F172A !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  /* Live ERP dashboard, accounting reports, KPI cards, tables & Recharts SVG printability */
+  main#main-content {
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    overflow: visible !important;
+  }
+  .erp-panel,
+  .erp-panel-muted {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    border-color: #CBD5E1 !important;
+    background: #FFFFFF !important;
+  }
+  .overflow-x-auto,
+  .overflow-y-auto {
+    overflow: visible !important;
+    max-height: none !important;
+  }
+  .erp-sticky-col {
+    position: static !important;
+  }
+  .recharts-wrapper,
+  .recharts-surface {
+    max-width: 100% !important;
+    overflow: visible !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    font-size: 11px !important;
+  }
+  thead {
+    display: table-header-group;
+  }
+  tr {
     break-inside: avoid;
     page-break-inside: avoid;
   }
